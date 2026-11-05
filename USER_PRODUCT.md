@@ -302,12 +302,78 @@ Object Storage, Vault, and Email Delivery are the v1 infrastructure target.
       scoped scrape, matching evidence, dashboard, and material review for two
       concurrent users, including mobile and keyboard recovery states.
 
-## 6. What happens now
+## 6. Current implementation boundary (feat/users)
 
-Documentation only. No upload endpoint, DB migration, credential collection,
-branch creation or generalized matching implementation is authorized by this
-plan. Continue personal-agent maintenance on `main`; keep the cache seam as an
-independent low-priority item, not a dependency for starting this future product.
+The first bounded profile/jobs/materials slice is implemented, but is
+deliberately not yet a deployable public product:
+
+- `api/user_product/` owns a PostgreSQL-only async persistence seam, ownership
+  root, profile-version RLS migration, opaque hashed sessions, and single-use
+  hashed verification tokens. It never falls back to the personal-agent SQLite
+  stores or owner environment credentials.
+- `/api/user/v1/auth/*` is a separate versioned contract for signup,
+  verification, login, current-session lookup and CSRF-protected logout. It
+  creates no browser JWT, access token, or refresh token. The session is an
+  opaque HttpOnly/SameSite cookie; the CSRF nonce is a distinct readable cookie
+  supplied in `X-CSRF-Token` for state-changing authenticated requests.
+- `frontend/user-signup.html` and `frontend/user-login.html` are separate from
+  the legacy operator login and only call this versioned user API. They have
+  mobile layout, keyboard-visible focus, in-context loading/error/success
+  states, and never store credentials or tokens in browser storage.
+- `GET`/`PUT /api/user/v1/profile` and `frontend/user-onboarding.html` now
+  persist complete, immutable workspace-scoped policy versions. The policy
+  stores user-confirmed profession, target roles, experience and skills,
+  explicit work-rights/remote/relocation/sponsorship requirements, and separate
+  role, employer, industry, timezone, learnable-gap, constraint, and avoided
+  stack preferences. The UI loads old versions and reports loading, save, and
+  error states honestly. It never infers policy from CV facts.
+- Signup and password-reset requests enqueue lifecycle emails in PostgreSQL
+  transactionally. The outbox contains no raw lifecycle token; a delivery
+  attempt creates a single-use token in memory and stores only its hash.
+  Delivery uses short leases, bounded exponential retry, and safe error codes.
+  The OCI Email Delivery adapter and a scheduled worker still need deployment
+  wiring; auth endpoints fail closed with `503` until a sender is configured.
+- The legacy hard-code audit identified developer-only title/technology filters,
+  and a global country allowlist in `agents/scrapper.py`. They remain isolated
+  to the personal agent. `api/user_product/eligibility.py` returns `pass`,
+  `fail`, or `unknown` from explicit work-rights evidence; seniority and other
+  preferences contribute separate fit evidence rather than silently rejecting
+  a job.
+- Authenticated `/api/user/v1/jobs` stores workspace-owned posting observations.
+  `/api/user/v1/runs/evaluate` evaluates only the caller's stored jobs against
+  the current profile, persists truthful run states and match evidence, and
+  records both profile-version and job-observation provenance.
+- `/api/user/v1/materials` provides workspace-scoped reviewable material
+  records. Generation uses an injectable adapter; without one, the route
+  responds unavailable and never falls back to personal-agent credentials,
+  files, or pipeline state.
+- `GET`/`PUT /api/user/v1/settings/integrations` and
+  `frontend/user-settings.html` expose a write-only provider-key workflow.
+  PostgreSQL stores only a workspace-scoped OCI Vault reference and safe
+  configuration metadata; the Vault adapter is intentionally absent, so a real
+  deployment fails closed with `503` instead of using an owner's `.env` key.
+- `GET`/`DELETE /api/user/v1/settings/sessions` lets a user inspect and revoke
+  only their own opaque sessions. The API exposes a generated session handle
+  and timestamps, never a raw cookie or its persisted hash.
+- Password-reset request/confirmation endpoints now use an expiring, single-use
+  hashed reset token, rotate the Argon2id password, and revoke every old
+  session. A durable PostgreSQL outbox now queues emails for delivery; the OCI
+  Email Delivery adapter must be configured for production use. Delivery is
+  confirmed by the outbox item status changing to `sent`.
+- `tests/test_user_product_postgres.py` runs against a migrated PostgreSQL
+  database with a temporary non-owner, non-superuser runtime role. It verifies
+  cross-workspace reads, writes, updates and deletes are blocked for profile,
+  integration, email-outbox, job, run, match, and material rows; missing
+  workspace context fails closed; and transaction-local workspace context does
+  not survive connection reuse. CI migrates a disposable PostgreSQL service and
+  runs these RLS tests. Local PostgreSQL validation remains an environment
+  prerequisite, not something SQLite can substitute for.
+
+Still intentionally absent: live job scraping, external material providers,
+CV upload/parsing, Object Storage, and background workers. The password-reset
+API exists, but cannot be used until email delivery is configured. None of the
+legacy personal-agent pipeline has been made multi-tenant or authorized for
+public users by this foundation.
 
 Related: `PM.md` §2.1 and §5 (Scenario A vs Scenario B), `ARCHITECTURE.md` §4b,
 `BACKEND.md`, `FRONTEND.md`, and `PRODUCTION.md` §9.

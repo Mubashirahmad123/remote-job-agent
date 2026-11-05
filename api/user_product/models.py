@@ -1,0 +1,298 @@
+"""SQLAlchemy models for the first user-product persistence slice."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def uuid_text() -> str:
+    return str(uuid.uuid4())
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Account(Base):
+    """A login identity; it owns exactly one v1 workspace."""
+
+    __tablename__ = "user_accounts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    is_email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class Workspace(Base):
+    """The immutable tenant owner for all user-owned operational state."""
+
+    __tablename__ = "workspaces"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    account_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="RESTRICT"), nullable=False, unique=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class UserSession(Base):
+    """Opaque browser-session record; only the SHA-256 token hash is retained."""
+
+    __tablename__ = "user_sessions"
+    __table_args__ = (Index("ix_user_sessions_account_expires", "account_id", "expires_at"),)
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True, default=uuid_text)
+    account_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class AccountToken(Base):
+    """Single-use verification or password-reset token, stored only hashed."""
+
+    __tablename__ = "account_tokens"
+    __table_args__ = (
+        Index("ix_account_tokens_account_purpose", "account_id", "purpose", "expires_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    account_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class LifecycleEmailOutbox(Base):
+    """Durable lifecycle-email work item; it never stores a raw token."""
+
+    __tablename__ = "lifecycle_email_outbox"
+    __table_args__ = (
+        Index("ix_lifecycle_email_outbox_ready", "workspace_id", "status", "available_at"),
+        CheckConstraint(
+            "purpose IN ('verify_email', 'reset_password')",
+            name="ck_lifecycle_email_outbox_purpose",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'sent', 'failed')",
+            name="ck_lifecycle_email_outbox_status",
+        ),
+        CheckConstraint("attempts >= 0", name="ck_lifecycle_email_outbox_attempts"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    account_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class ProfileVersion(Base):
+    """Immutable user-confirmed matching policy snapshot."""
+
+    __tablename__ = "profile_versions"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "version", name="uq_profile_versions_workspace_version"),
+        UniqueConstraint("workspace_id", "id", name="uq_profile_versions_workspace_id"),
+        Index("ix_profile_versions_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(nullable=False)
+    policy_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class WorkspaceIntegration(Base):
+    """Write-only secret integration metadata; the secret lives in Vault only."""
+
+    __tablename__ = "workspace_integrations"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "provider", name="uq_workspace_integrations_provider"),
+        Index("ix_workspace_integrations_workspace", "workspace_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    vault_secret_ref: Mapped[str] = mapped_column(String(512), nullable=False)
+    validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class JobObservation(Base):
+    """A user-owned, immutable observation of a job posting."""
+
+    __tablename__ = "job_observations"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "id", name="uq_job_observations_workspace_id"),
+        Index("ix_job_observations_workspace_observed", "workspace_id", "observed_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    company: Mapped[str] = mapped_column(String(200), nullable=False)
+    url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    facts_json: Mapped[str] = mapped_column(Text, nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class EvaluationRun(Base):
+    """Truthful, persisted lifecycle for one synchronous evaluation request."""
+
+    __tablename__ = "evaluation_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'completed', 'failed')",
+            name="ck_evaluation_runs_status",
+        ),
+        UniqueConstraint("workspace_id", "id", name="uq_evaluation_runs_workspace_id"),
+        ForeignKeyConstraint(
+            ["workspace_id", "profile_version_id"],
+            ["profile_versions.workspace_id", "profile_versions.id"],
+            ondelete="RESTRICT",
+            name="fk_evaluation_runs_profile_workspace",
+        ),
+        Index("ix_evaluation_runs_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    profile_version_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="running")
+    evaluated_jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MatchEvidence(Base):
+    """Immutable evaluation output with explicit profile/job provenance."""
+
+    __tablename__ = "match_evidence"
+    __table_args__ = (
+        CheckConstraint(
+            "eligibility IN ('pass', 'fail', 'unknown')",
+            name="ck_match_evidence_eligibility",
+        ),
+        UniqueConstraint("workspace_id", "id", name="uq_match_evidence_workspace_id"),
+        UniqueConstraint("workspace_id", "run_id", "job_id", name="uq_match_evidence_run_job"),
+        ForeignKeyConstraint(
+            ["workspace_id", "run_id"],
+            ["evaluation_runs.workspace_id", "evaluation_runs.id"],
+            ondelete="CASCADE",
+            name="fk_match_evidence_run_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "job_id"],
+            ["job_observations.workspace_id", "job_observations.id"],
+            ondelete="RESTRICT",
+            name="fk_match_evidence_job_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "profile_version_id"],
+            ["profile_versions.workspace_id", "profile_versions.id"],
+            ondelete="RESTRICT",
+            name="fk_match_evidence_profile_workspace",
+        ),
+        Index("ix_match_evidence_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    run_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    job_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    profile_version_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    eligibility: Mapped[str] = mapped_column(String(12), nullable=False)
+    eligibility_reasons_json: Mapped[str] = mapped_column(Text, nullable=False)
+    fit_score: Mapped[int] = mapped_column(Integer, nullable=False)
+    fit_reasons_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MaterialRecord(Base):
+    """Reviewable user-owned generated or user-authored material."""
+
+    __tablename__ = "material_records"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('cover_letter', 'resume', 'interview_notes')",
+            name="ck_material_records_kind",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "match_id"],
+            ["match_evidence.workspace_id", "match_evidence.id"],
+            ondelete="RESTRICT",
+            name="fk_material_records_match_workspace",
+        ),
+        Index("ix_material_records_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    match_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

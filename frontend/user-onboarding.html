@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#eef3ef">
+  <title>Set up your search · Job Agent</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/user-auth.css">
+</head>
+<body>
+  <main class="ua-shell">
+    <aside class="ua-aside">
+      <div class="ua-mark"><i>↗</i> JOB AGENT</div>
+      <div>
+        <h1>Tell us what fits.</h1>
+        <p>These are your confirmed requirements and preferences. We never infer them from CV facts.</p>
+      </div>
+    </aside>
+    <section class="ua-main" aria-labelledby="onboarding-title">
+      <div class="ua-panel">
+        <p class="ua-kicker">Step 1 of 3</p>
+        <h2 id="onboarding-title">Your job search profile</h2>
+        <p class="ua-intro">Eligibility is evaluated separately from preferences. Missing job evidence stays unknown for your review.</p>
+        <form id="profileForm">
+          <fieldset>
+            <legend>Role and experience</legend>
+            <label class="ua-field"><span>Profession</span>
+              <select name="profession" required>
+                <option value="software_it">Software &amp; IT</option>
+                <option value="marketing">Marketing</option>
+                <option value="sales">Sales</option>
+              </select>
+            </label>
+            <label class="ua-field"><span>Roles you want</span>
+              <input name="targetRoles" placeholder="e.g. Lifecycle marketer, Growth lead" required>
+              <small>Separate roles with commas.</small>
+            </label>
+            <label class="ua-field"><span>Years of experience</span>
+              <input name="experienceYears" type="number" min="0" max="70" step="0.5" required>
+            </label>
+            <label class="ua-field"><span>Skills you confirm</span>
+              <input name="confirmedSkills" placeholder="e.g. SQL, lifecycle campaigns">
+              <small>Only skills you confirm are used; CV content is not imported as policy.</small>
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend>Eligibility requirements</legend>
+            <label class="ua-field"><span>Country where you live</span>
+              <input name="residenceCountry" autocomplete="country-name" required>
+            </label>
+            <label class="ua-field"><span>Countries where you are authorized to work</span>
+              <input name="authorizedCountries" placeholder="e.g. India">
+            </label>
+            <label class="ua-field"><span>Countries you can work remotely from</span>
+              <input name="remoteCountries" placeholder="e.g. India">
+            </label>
+            <label class="ua-field"><span>Countries where you would relocate</span>
+              <input name="relocationCountries" placeholder="Optional">
+            </label>
+            <label class="ua-field"><span>Do you require employer sponsorship?</span>
+              <select name="sponsorshipRequired">
+                <option value="false">No</option>
+                <option value="true">Yes</option>
+              </select>
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend>Preferences (not eligibility rules)</legend>
+            <label class="ua-field"><span>Seniority preference</span>
+              <select name="seniority" required>
+                <option value="entry">Entry</option><option value="mid">Mid</option>
+                <option value="senior">Senior</option><option value="lead">Lead</option>
+                <option value="executive">Executive</option>
+              </select>
+            </label>
+            <label class="ua-field"><span>Constraints to consider</span>
+              <input name="constraints" placeholder="Separate items with commas">
+            </label>
+            <label class="ua-field"><span>Gaps you are willing to learn</span>
+              <input name="learnableGaps" placeholder="Separate items with commas">
+            </label>
+            <label class="ua-field"><span>Stacks or technologies to avoid</span>
+              <input name="avoidedStacks" placeholder="Separate items with commas">
+            </label>
+            <label class="ua-field"><span>Employers you prefer</span>
+              <input name="preferredEmployers" placeholder="Separate names with commas">
+            </label>
+            <label class="ua-field"><span>Employers to avoid</span>
+              <input name="avoidedEmployers" placeholder="Separate names with commas">
+            </label>
+            <label class="ua-field"><span>Industries you prefer</span>
+              <input name="preferredIndustries" placeholder="Separate industries with commas">
+            </label>
+            <label class="ua-field"><span>Industries to avoid</span>
+              <input name="avoidedIndustries" placeholder="Separate industries with commas">
+            </label>
+            <label class="ua-field"><span>Preferred timezones</span>
+              <input name="preferredTimezones" placeholder="e.g. IST, GMT+4">
+            </label>
+            <label class="ua-field"><span>Daily shortlist limit</span>
+              <input name="shortlistLimit" type="number" min="1" max="50" required>
+            </label>
+          </fieldset>
+          <p class="ua-status" role="status" aria-live="polite"></p>
+          <button class="ua-submit" type="submit">Save search profile</button>
+        </form>
+        <p class="ua-legal">Saving creates an immutable profile version. Earlier match evidence remains linked to the profile version it used.</p>
+      </div>
+    </section>
+  </main>
+  <script src="js/user-onboarding.js"></script>
+</body>
+</html>

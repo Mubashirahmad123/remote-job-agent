@@ -1,0 +1,519 @@
+"""PostgreSQL integration coverage for workspace RLS and pooled context.
+
+Set USER_PRODUCT_TEST_ADMIN_URL to a disposable PostgreSQL database that has
+the user-product migrations applied. The test creates a short-lived,
+non-owner/non-bypass runtime role so SQLite cannot mask RLS failures.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import uuid
+
+import pytest
+from sqlalchemy import delete, select, text, update
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from api.user_product.accounts import create_account_workspace
+from api.user_product.database import UserDatabase
+from api.user_product.email_outbox import enqueue_lifecycle_email
+from api.user_product.integrations import WorkspaceIntegrationRepository
+from api.user_product.models import (
+    EvaluationRun,
+    JobObservation,
+    LifecycleEmailOutbox,
+    MatchEvidence,
+    MaterialRecord,
+    ProfileVersion,
+    WorkspaceIntegration,
+)
+from api.user_product.profiles import WorkspaceProfileRepository
+from api.user_product.records import WorkspaceRecordsRepository
+
+ADMIN_URL = os.getenv("USER_PRODUCT_TEST_ADMIN_URL")
+pytestmark = pytest.mark.skipif(
+    not ADMIN_URL, reason="USER_PRODUCT_TEST_ADMIN_URL is not configured"
+)
+
+
+def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
+    assert ADMIN_URL is not None
+    admin_url = make_url(ADMIN_URL)
+    if admin_url.drivername != "postgresql+asyncpg":
+        pytest.fail("USER_PRODUCT_TEST_ADMIN_URL must use postgresql+asyncpg")
+
+    role_suffix = uuid.uuid4().hex
+    role_name = f"up_test_{role_suffix}"
+    role_password = uuid.uuid4().hex
+    runtime_url = admin_url.set(username=role_name, password=role_password)
+    workspace_a = workspace_b = None
+    role_created = False
+    admin_engine = create_async_engine(ADMIN_URL)
+    runtime_database = None
+
+    async def scenario():
+        nonlocal workspace_a, workspace_b, runtime_database, role_created
+        try:
+            async with admin_engine.begin() as connection:
+                await connection.exec_driver_sql(
+                    f"CREATE ROLE {role_name} LOGIN PASSWORD '{role_password}' "
+                    "NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION"
+                )
+                await connection.exec_driver_sql("GRANT USAGE ON SCHEMA public TO " + role_name)
+                await connection.exec_driver_sql(
+                    "GRANT SELECT, INSERT, UPDATE, DELETE "
+                    "ON profile_versions, workspace_integrations, lifecycle_email_outbox, "
+                    "job_observations, evaluation_runs, match_evidence, material_records TO "
+                    + role_name
+                )
+            role_created = True
+
+            from api.user_product.database import UserDatabase as AdminDatabase
+
+            admin_database = AdminDatabase(ADMIN_URL)
+            try:
+                async with admin_database.transaction() as session:
+                    _account_a, workspace_a = await create_account_workspace(
+                        session, email=f"{role_suffix}-a@example.test", password_hash="test-hash"
+                    )
+                    _account_b, workspace_b = await create_account_workspace(
+                        session, email=f"{role_suffix}-b@example.test", password_hash="test-hash"
+                    )
+                    await enqueue_lifecycle_email(
+                        session,
+                        account_id=_account_a.id,
+                        workspace_id=workspace_a.id,
+                        purpose="verify_email",
+                    )
+                    await enqueue_lifecycle_email(
+                        session,
+                        account_id=_account_b.id,
+                        workspace_id=workspace_b.id,
+                        purpose="verify_email",
+                    )
+            finally:
+                await admin_database.dispose()
+
+            runtime_database = UserDatabase(str(runtime_url))
+            async with runtime_database.transaction(workspace_a.id) as session:
+                await WorkspaceProfileRepository(session, workspace_a.id).create_version(
+                    {"profession": "marketing"}
+                )
+                await WorkspaceIntegrationRepository(session, workspace_a.id).upsert(
+                    provider="groq", vault_secret_ref=f"vault://{role_suffix}/a"
+                )
+                repo = WorkspaceRecordsRepository(session, workspace_a.id)
+                job_a = await repo.add_job(
+                    title="Lifecycle marketer",
+                    company="Company A",
+                    url=None,
+                    description=None,
+                    facts={"is_remote": True, "remote_work_countries": ["India"]},
+                )
+                profile_a = await WorkspaceProfileRepository(session, workspace_a.id).latest()
+                run_a = await repo.create_run(profile_version_id=profile_a.id)
+                match_a = await repo.add_match(
+                    run_id=run_a.id,
+                    job_id=job_a.id,
+                    profile_version_id=profile_a.id,
+                    eligibility="pass",
+                    eligibility_reasons=["explicit remote-country evidence"],
+                    fit_score=80,
+                    fit_reasons=["selected role"],
+                )
+                await repo.add_material(
+                    kind="cover_letter",
+                    title="Draft A",
+                    content="workspace A material",
+                    match_id=match_a.id,
+                )
+            async with runtime_database.transaction(workspace_b.id) as session:
+                await WorkspaceProfileRepository(session, workspace_b.id).create_version(
+                    {"profession": "sales"}
+                )
+                await WorkspaceIntegrationRepository(session, workspace_b.id).upsert(
+                    provider="groq", vault_secret_ref=f"vault://{role_suffix}/b"
+                )
+                repo = WorkspaceRecordsRepository(session, workspace_b.id)
+                job_b = await repo.add_job(
+                    title="Sales manager",
+                    company="Company B",
+                    url=None,
+                    description=None,
+                    facts={"is_remote": None},
+                )
+                profile_b = await WorkspaceProfileRepository(session, workspace_b.id).latest()
+                run_b = await repo.create_run(profile_version_id=profile_b.id)
+                match_b = await repo.add_match(
+                    run_id=run_b.id,
+                    job_id=job_b.id,
+                    profile_version_id=profile_b.id,
+                    eligibility="unknown",
+                    eligibility_reasons=["work arrangement missing"],
+                    fit_score=0,
+                    fit_reasons=["no evidence"],
+                )
+                await repo.add_material(
+                    kind="interview_notes",
+                    title="Notes B",
+                    content="workspace B material",
+                    match_id=match_b.id,
+                )
+
+            async with runtime_database.transaction(workspace_a.id) as session:
+                profiles = list(await session.scalars(select(ProfileVersion)))
+                integrations = list(await session.scalars(select(WorkspaceIntegration)))
+                outbox_items = list(await session.scalars(select(LifecycleEmailOutbox)))
+                jobs = list(await session.scalars(select(JobObservation)))
+                runs = list(await session.scalars(select(EvaluationRun)))
+                matches = list(await session.scalars(select(MatchEvidence)))
+                materials = list(await session.scalars(select(MaterialRecord)))
+                assert [record.workspace_id for record in profiles] == [workspace_a.id]
+                assert [record.workspace_id for record in integrations] == [workspace_a.id]
+                assert [record.workspace_id for record in outbox_items] == [workspace_a.id]
+                assert [record.workspace_id for record in jobs] == [workspace_a.id]
+                assert [record.workspace_id for record in runs] == [workspace_a.id]
+                assert [record.workspace_id for record in matches] == [workspace_a.id]
+                assert [record.workspace_id for record in materials] == [workspace_a.id]
+
+                visible_profile = await session.scalar(
+                    select(ProfileVersion).where(ProfileVersion.workspace_id == workspace_b.id)
+                )
+                visible_integration = await session.scalar(
+                    select(WorkspaceIntegration).where(
+                        WorkspaceIntegration.workspace_id == workspace_b.id
+                    )
+                )
+                visible_outbox = await session.scalar(
+                    select(LifecycleEmailOutbox).where(
+                        LifecycleEmailOutbox.workspace_id == workspace_b.id
+                    )
+                )
+                visible_job = await session.scalar(
+                    select(JobObservation).where(JobObservation.workspace_id == workspace_b.id)
+                )
+                visible_run = await session.scalar(
+                    select(EvaluationRun).where(EvaluationRun.workspace_id == workspace_b.id)
+                )
+                visible_match = await session.scalar(
+                    select(MatchEvidence).where(MatchEvidence.workspace_id == workspace_b.id)
+                )
+                visible_material = await session.scalar(
+                    select(MaterialRecord).where(MaterialRecord.workspace_id == workspace_b.id)
+                )
+                assert visible_profile is None
+                assert visible_integration is None
+                assert visible_outbox is None
+                assert visible_job is None
+                assert visible_run is None
+                assert visible_match is None
+                assert visible_material is None
+
+                affected = await session.execute(
+                    update(ProfileVersion)
+                    .where(ProfileVersion.workspace_id == workspace_b.id)
+                    .values(policy_json='{"profession":"tampered"}')
+                )
+                assert affected.rowcount == 0
+                affected = await session.execute(
+                    update(JobObservation)
+                    .where(JobObservation.workspace_id == workspace_b.id)
+                    .values(title="tampered")
+                )
+                assert affected.rowcount == 0
+                affected = await session.execute(
+                    update(EvaluationRun)
+                    .where(EvaluationRun.workspace_id == workspace_b.id)
+                    .values(status="failed")
+                )
+                assert affected.rowcount == 0
+                affected = await session.execute(
+                    update(MatchEvidence)
+                    .where(MatchEvidence.workspace_id == workspace_b.id)
+                    .values(fit_score=0)
+                )
+                assert affected.rowcount == 0
+                affected = await session.execute(
+                    update(MaterialRecord)
+                    .where(MaterialRecord.workspace_id == workspace_b.id)
+                    .values(content="tampered")
+                )
+                assert affected.rowcount == 0
+                for model in (
+                    JobObservation,
+                    EvaluationRun,
+                    MatchEvidence,
+                    MaterialRecord,
+                ):
+                    affected = await session.execute(
+                        delete(model).where(model.workspace_id == workspace_b.id)
+                    )
+                    assert affected.rowcount == 0
+                affected = await session.execute(
+                    delete(WorkspaceIntegration).where(
+                        WorkspaceIntegration.workspace_id == workspace_b.id
+                    )
+                )
+                assert affected.rowcount == 0
+                affected = await session.execute(
+                    delete(LifecycleEmailOutbox).where(
+                        LifecycleEmailOutbox.workspace_id == workspace_b.id
+                    )
+                )
+                assert affected.rowcount == 0
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction(workspace_a.id) as session:
+                    session.add(
+                        ProfileVersion(
+                            workspace_id=workspace_b.id,
+                            version=99,
+                            policy_json='{"profession":"sales"}',
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction(workspace_a.id) as session:
+                    session.add(
+                        WorkspaceIntegration(
+                            workspace_id=workspace_b.id,
+                            provider="mistral",
+                            vault_secret_ref=f"vault://{role_suffix}/b",
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction(workspace_a.id) as session:
+                    session.add(
+                        LifecycleEmailOutbox(
+                            account_id=_account_a.id,
+                            workspace_id=workspace_b.id,
+                            purpose="verify_email",
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction(workspace_a.id) as session:
+                    session.add(
+                        JobObservation(
+                            workspace_id=workspace_b.id,
+                            title="cross-tenant",
+                            company="Company B",
+                            facts_json="{}",
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction(workspace_a.id) as session:
+                    session.add(
+                        EvaluationRun(
+                            workspace_id=workspace_b.id,
+                            profile_version_id=profile_b.id,
+                            status="running",
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction(workspace_a.id) as session:
+                    session.add(
+                        MatchEvidence(
+                            workspace_id=workspace_b.id,
+                            run_id=run_b.id,
+                            job_id=job_b.id,
+                            profile_version_id=profile_b.id,
+                            eligibility="unknown",
+                            eligibility_reasons_json="[]",
+                            fit_score=0,
+                            fit_reasons_json="[]",
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction(workspace_a.id) as session:
+                    session.add(
+                        MaterialRecord(
+                            workspace_id=workspace_b.id,
+                            kind="cover_letter",
+                            title="cross-tenant",
+                            content="must fail",
+                            match_id=match_b.id,
+                        )
+                    )
+                    await session.flush()
+
+            async with runtime_database.transaction() as session:
+                context = await session.scalar(
+                    text("SELECT current_setting('app.workspace_id', true)")
+                )
+                assert context in (None, "")
+                assert list(await session.scalars(select(ProfileVersion))) == []
+                assert list(await session.scalars(select(WorkspaceIntegration))) == []
+                assert list(await session.scalars(select(LifecycleEmailOutbox))) == []
+                assert list(await session.scalars(select(JobObservation))) == []
+                assert list(await session.scalars(select(EvaluationRun))) == []
+                assert list(await session.scalars(select(MatchEvidence))) == []
+                assert list(await session.scalars(select(MaterialRecord))) == []
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction() as session:
+                    session.add(
+                        ProfileVersion(
+                            workspace_id=workspace_a.id,
+                            version=99,
+                            policy_json='{"profession":"marketing"}',
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction() as session:
+                    session.add(
+                        JobObservation(
+                            workspace_id=workspace_a.id,
+                            title="no-context",
+                            company="Company A",
+                            facts_json="{}",
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction() as session:
+                    session.add(
+                        EvaluationRun(
+                            workspace_id=workspace_a.id,
+                            profile_version_id=profile_a.id,
+                            status="running",
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction() as session:
+                    session.add(
+                        MatchEvidence(
+                            workspace_id=workspace_a.id,
+                            run_id=run_a.id,
+                            job_id=job_a.id,
+                            profile_version_id=profile_a.id,
+                            eligibility="pass",
+                            eligibility_reasons_json="[]",
+                            fit_score=1,
+                            fit_reasons_json="[]",
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction() as session:
+                    session.add(
+                        MaterialRecord(
+                            workspace_id=workspace_a.id,
+                            kind="interview_notes",
+                            title="no-context",
+                            content="must fail",
+                        )
+                    )
+                    await session.flush()
+
+            async with runtime_database.transaction(workspace_b.id) as session:
+                own_profile = await session.scalar(select(ProfileVersion))
+                own_integration = await session.scalar(select(WorkspaceIntegration))
+                own_outbox = await session.scalar(select(LifecycleEmailOutbox))
+                own_job = await session.scalar(select(JobObservation))
+                own_run = await session.scalar(select(EvaluationRun))
+                own_match = await session.scalar(select(MatchEvidence))
+                own_material = await session.scalar(select(MaterialRecord))
+                assert own_profile is not None and own_profile.workspace_id == workspace_b.id
+                assert own_integration is not None and own_integration.workspace_id == workspace_b.id
+                assert own_outbox is not None and own_outbox.workspace_id == workspace_b.id
+                assert own_job is not None and own_job.workspace_id == workspace_b.id
+                assert own_run is not None and own_run.workspace_id == workspace_b.id
+                assert own_match is not None and own_match.workspace_id == workspace_b.id
+                assert own_material is not None and own_material.workspace_id == workspace_b.id
+
+            async with runtime_database.transaction() as session:
+                role = (
+                    await session.execute(
+                        text(
+                            "SELECT r.rolsuper, r.rolbypassrls "
+                            "FROM pg_roles AS r WHERE r.rolname = current_user"
+                        )
+                    )
+                ).one()
+                assert role.rolsuper is False
+                assert role.rolbypassrls is False
+
+                policies = (
+                    await session.execute(
+                        text(
+                            """
+                            SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+                                   pg_get_userbyid(c.relowner) AS table_owner
+                            FROM pg_class AS c
+                            JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                            WHERE n.nspname = 'public'
+                              AND c.relname IN (
+                                  'profile_versions',
+                                  'workspace_integrations',
+                                  'lifecycle_email_outbox',
+                                  'job_observations',
+                                  'evaluation_runs',
+                                  'match_evidence',
+                                  'material_records'
+                              )
+                            """
+                        )
+                    )
+                ).all()
+                assert {row.relname for row in policies} == {
+                    "profile_versions",
+                    "workspace_integrations",
+                    "lifecycle_email_outbox",
+                    "job_observations",
+                    "evaluation_runs",
+                    "match_evidence",
+                    "material_records",
+                }
+                assert all(row.relrowsecurity and row.relforcerowsecurity for row in policies)
+                assert all(row.table_owner != role_name for row in policies)
+        finally:
+            if runtime_database is not None:
+                await runtime_database.dispose()
+            async with admin_engine.begin() as connection:
+                if workspace_a is not None or workspace_b is not None:
+                    await connection.execute(
+                        text(
+                            "DELETE FROM workspaces WHERE account_id IN "
+                            "(SELECT id FROM user_accounts WHERE email IN (:email_a, :email_b))"
+                        ),
+                        {
+                            "email_a": f"{role_suffix}-a@example.test",
+                            "email_b": f"{role_suffix}-b@example.test",
+                        },
+                    )
+                    await connection.execute(
+                        text(
+                            "DELETE FROM user_accounts "
+                            "WHERE email IN (:email_a, :email_b)"
+                        ),
+                        {
+                            "email_a": f"{role_suffix}-a@example.test",
+                            "email_b": f"{role_suffix}-b@example.test",
+                        },
+                    )
+                if role_created:
+                    await connection.exec_driver_sql(f"DROP OWNED BY {role_name}")
+                    await connection.exec_driver_sql(f"DROP ROLE {role_name}")
+            await admin_engine.dispose()
+
+    asyncio.run(scenario())
