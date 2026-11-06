@@ -117,3 +117,13 @@ httpx==0.28.1  # required for fastapi.testclient.TestClient (tests/test_api_phas
 
 # Session auth (api/auth.py)
 argon2-cffi==25.1.0  # Argon2id password hashing for user login
+
+# Future user product foundation (feat/users): PostgreSQL is canonical.
+# SQLAlchemy stays on the mature 2.0 line while the isolated tenant service is
+# introduced; asyncpg is the async PostgreSQL driver used by its runtime.
+SQLAlchemy==2.0.52
+asyncpg==0.32.0
+alembic==1.20.1
+# Test-only async SQLite driver for database-contract tests; production uses
+# asyncpg/PostgreSQL and never falls back to the personal-agent SQLite store.
+aiosqlite==0.22.1

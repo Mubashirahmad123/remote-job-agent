@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#eef3ef">
+  <title>Sign in · Job Agent</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/user-auth.css">
+</head>
+<body>
+  <main class="ua-shell">
+    <aside class="ua-aside"><div class="ua-mark"><i>↗</i> JOB AGENT</div><div><h1>Work that fits your life.</h1><p>Your job search, profile, saved roles, and activity stay in your private workspace.</p></div><span class="ua-note">A calm place to run your search.</span></aside>
+    <section class="ua-main" aria-labelledby="login-title"><div class="ua-panel">
+      <p class="ua-kicker">Welcome back</p><h2 id="login-title">Sign in to your workspace</h2><p class="ua-intro">Use the email and password you chose when creating your account.</p>
+      <form data-user-auth="login" novalidate>
+        <label class="ua-field"><span>Email</span><input name="email" type="email" autocomplete="email" inputmode="email" autocapitalize="none" required autofocus></label>
+        <label class="ua-field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
+        <p class="ua-status" aria-live="polite"></p><button class="ua-submit" type="submit">Sign in</button>
+      </form>
+      <p class="ua-switch">New here? <a class="ua-link" href="/user-signup.html">Create an account</a></p>
+    </div></section>
+  </main><script src="js/user-auth.js"></script>
+</body></html>
