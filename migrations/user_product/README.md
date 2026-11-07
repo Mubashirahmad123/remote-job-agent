@@ -45,6 +45,15 @@ in memory while PostgreSQL retains only its hash. Delivery is at-least-once:
 the sender adapter must tolerate duplicate emails, and an expired worker lease
 can cause a prior link to be superseded on retry.
 
+`python deliver_outbox_worker.py --workspace <workspace-uuid> --max-messages 5`
+delivers a bounded batch for one workspace using the same PostgreSQL runtime
+role, RLS context, and OCI Email Delivery adapter as the API. Supply the
+workspace UUID from trusted deployment orchestration; the command deliberately
+does not enumerate tenants or bypass RLS. A scheduler must invoke it for each
+workspace that needs retry delivery. The deployment must provide
+`USER_DATABASE_URL`, the OCI email settings, and `USER_PRODUCT_PUBLIC_URL`;
+these values are intentionally not populated in the repository.
+
 This coverage proves database behavior for the current schema only. New
 workspace-owned tables, worker access, caches, and storage still need their own
 RLS and cross-workspace integration tests before those features are enabled.

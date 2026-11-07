@@ -1,6 +1,8 @@
-# Future user product — deferred architecture and scope
+# User product — architecture, implementation, and scope
 
-Decision recorded: **2026-10-15**. Status: **deferred, no target date; planning only**.
+Decision recorded: **2026-10-15**. Status: **implementation in progress on
+`feat/users`; not deployed and not production-ready**. Production configuration
+and OCI service wiring remain unverified; configure deployment variables later.
 
 ## 1. Product boundary
 
@@ -9,13 +11,13 @@ intentional dev-role filters, personal CV configuration, Sheets workflow, and
 operator-supplied environment configuration. Do not merge CV upload or the
 profession-agnostic/user-isolation redesign into `main` as part of this plan.
 
-The intended future product branch is **`user`**, created from
-**`feat/matching-evidence`** when implementation is separately approved. That
-branch is the product baseline because it contains both the production legacy
-matcher and the shadow matcher, their comparison/evidence facilities, and the
-accepted shadow-profile wiring decision. It is not a branch created or switched
-to by this documentation change. No automatic merge back to `main` is planned;
-any reusable fixes would need separate review.
+The originally intended product branch was **`user`**, based on
+**`feat/matching-evidence`**, which contains the production legacy matcher and
+the shadow matcher, their comparison/evidence facilities, and the accepted
+shadow-profile wiring decision. Implementation currently continues on
+**`feat/users`**, based on that product baseline. This does not authorize a
+merge to `main` or a production deployment; any reusable fixes need separate
+review.
 
 CV upload is deferred together with this product, rather than delivered as an
 isolated Phase 2.1a feature in the personal agent. An upload endpoint alone could
@@ -331,8 +333,9 @@ deliberately not yet a deployable public product:
   transactionally. The outbox contains no raw lifecycle token; a delivery
   attempt creates a single-use token in memory and stores only its hash.
   Delivery uses short leases, bounded exponential retry, and safe error codes.
-  The OCI Email Delivery adapter and a scheduled worker still need deployment
-  wiring; auth endpoints fail closed with `503` until a sender is configured.
+  An OCI SDK sender and bounded per-workspace worker are implemented. Their
+  credentials and scheduler wiring remain deployment work; auth endpoints fail
+  closed with `503` until a sender is configured.
 - The legacy hard-code audit identified developer-only title/technology filters,
   and a global country allowlist in `agents/scrapper.py`. They remain isolated
   to the personal agent. `api/user_product/eligibility.py` returns `pass`,
@@ -350,30 +353,44 @@ deliberately not yet a deployable public product:
 - `GET`/`PUT /api/user/v1/settings/integrations` and
   `frontend/user-settings.html` expose a write-only provider-key workflow.
   PostgreSQL stores only a workspace-scoped OCI Vault reference and safe
-  configuration metadata; the Vault adapter is intentionally absent, so a real
-  deployment fails closed with `503` instead of using an owner's `.env` key.
+  configuration metadata; the Vault adapter code exists in
+  `api/user_product/oci_vault.py`, but **configuration and production wiring
+  are unverified** — real deployment fails closed with `503` until OCI env
+  vars (OCI_TENANCY_OCID, OCI_USER_OCID, OCI_KEY_FINGERPRINT, OCI_PRIVATE_KEY,
+  OCI_VAULT_ID) are set at deployment time.
 - `GET`/`DELETE /api/user/v1/settings/sessions` lets a user inspect and revoke
   only their own opaque sessions. The API exposes a generated session handle
   and timestamps, never a raw cookie or its persisted hash.
 - Password-reset request/confirmation endpoints now use an expiring, single-use
   hashed reset token, rotate the Argon2id password, and revoke every old
   session. A durable PostgreSQL outbox now queues emails for delivery; the OCI
-  Email Delivery adapter must be configured for production use. Delivery is
-  confirmed by the outbox item status changing to `sent`.
+  Email Delivery adapter in `api/user_product/oci_email.py` uses the official
+  OCI SDK and signed Email Delivery API. `deliver_outbox_worker.py` runs a
+  bounded, single-workspace batch without bypassing RLS. **Configuration and
+  production wiring are unverified** — deployment must later supply
+  OCI_TENANCY_OCID, OCI_USER_OCID, OCI_KEY_FINGERPRINT, OCI_PRIVATE_KEY (or
+  OCI_PRIVATE_KEY_PATH), OCI_REGION, OCI_COMPARTMENT_OCID, OCI_EMAIL_SENDER,
+  USER_PRODUCT_PUBLIC_URL, and USER_DATABASE_URL. Delivery is confirmed by an
+  outbox item changing to `sent`.
 - `tests/test_user_product_postgres.py` runs against a migrated PostgreSQL
   database with a temporary non-owner, non-superuser runtime role. It verifies
   cross-workspace reads, writes, updates and deletes are blocked for profile,
   integration, email-outbox, job, run, match, and material rows; missing
   workspace context fails closed; and transaction-local workspace context does
   not survive connection reuse. CI migrates a disposable PostgreSQL service and
-  runs these RLS tests. Local PostgreSQL validation remains an environment
-  prerequisite, not something SQLite can substitute for.
+  runs these RLS tests. **Local PostgreSQL validation requires
+  `USER_PRODUCT_TEST_ADMIN_URL` env var to be set** — without it, the test is
+  skipped (as observed in current session). Local validation remains an
+  environment configuration gap.
 
 Still intentionally absent: live job scraping, external material providers,
-CV upload/parsing, Object Storage, and background workers. The password-reset
-API exists, but cannot be used until email delivery is configured. None of the
-legacy personal-agent pipeline has been made multi-tenant or authorized for
-public users by this foundation.
+CV upload/parsing, Object Storage, and scheduled workspace discovery/dispatch
+for background delivery. The password-reset API exists, but cannot be used
+until email delivery is configured. The new verify/reset pages complete only
+the account-lifecycle frontend slice; the rest of the user-product UI will be
+implemented in separate, reviewable steps. None of the legacy personal-agent
+pipeline has been made multi-tenant or authorized for public users by this
+foundation.
 
 Related: `PM.md` §2.1 and §5 (Scenario A vs Scenario B), `ARCHITECTURE.md` §4b,
 `BACKEND.md`, `FRONTEND.md`, and `PRODUCTION.md` §9.

@@ -86,6 +86,8 @@ pyasn1>=0.6.5,<0.7
 # filelock 4.0.12 has 10 NEW PYSEC advisories (filelock is a transitive dep of
 # huggingface-hub etc.); pinned to 4.2.4 which clears them all.
 filelock>=4.2.0,<5
+# OAuthlib 4.0.0 is affected by CVE-2026-49272; 4.0.1 contains the fix.
+oauthlib==4.0.1
 # litellm: the 2026-10-28 direct pin litellm==1.100.4 (CVE-2026-114612, fixed
 # 1.100.4+) was removed the same day by the crawl4ai 0.9.5 migration — the
 # hard-pinned unclecode-litellm fork collides on the litellm module tree. The
@@ -127,3 +129,6 @@ alembic==1.20.1
 # Test-only async SQLite driver for database-contract tests; production uses
 # asyncpg/PostgreSQL and never falls back to the personal-agent SQLite store.
 aiosqlite==0.22.1
+# Official request signing, models, and Email Delivery client for the isolated
+# user-product lifecycle outbox. The legacy personal-agent path does not use it.
+oci==2.190.0

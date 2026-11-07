@@ -9,6 +9,7 @@ aiohttp==3.14.4
     #   crawl4ai
     #   instructor
     #   kubernetes
+    #   oci
     #   unclecode-litellm
 aiosignal==1.4.0
     # via aiohttp
@@ -44,6 +45,8 @@ argon2-cffi==25.1.0
     # via -r requirements.txt
 argon2-cffi-bindings==26.1.0
     # via argon2-cffi
+asn1crypto==1.5.1
+    # via python-pkcs11
 asyncpg==0.32.0
     # via -r requirements.txt
 attrs==26.1.0
@@ -71,6 +74,7 @@ certifi==2026.7.22
     #   httpcore
     #   httpx
     #   kubernetes
+    #   oci
     #   requests
 cffi==2.1.1
     # via
@@ -86,6 +90,8 @@ charset-normalizer==3.5.2
     #   requests
 chromadb==1.1.1
     # via crewai
+circuitbreaker==2.1.3
+    # via oci
 click==8.5.0
     # via
     #   alphashape
@@ -109,10 +115,13 @@ colorama==0.4.6 ; os_name == 'nt' or sys_platform == 'win32'
     #   uvicorn
 crawl4ai==0.9.5
     # via -r requirements.txt
+crc32c==2.8
+    # via oci
 crewai==1.6.1
     # via -r requirements.txt
 cryptography==50.0.2
     # via
+    #   oci
     #   pdfminer-six
     #   pyjwt
     #   pyopenssl
@@ -310,8 +319,12 @@ numpy==2.5.3 ; python_full_version >= '3.12'
     #   scipy
     #   shapely
     #   trimesh
-oauthlib==4.0.0
-    # via requests-oauthlib
+oauthlib==4.0.1
+    # via
+    #   -r requirements.txt
+    #   requests-oauthlib
+oci==2.190.0
+    # via -r requirements.txt
 onnxruntime==1.30.0
     # via chromadb
 openai==2.54.0
@@ -450,8 +463,11 @@ pyjwt==2.15.1
     # via
     #   crewai
     #   mcp
+    #   oci
 pyopenssl==26.4.0
-    # via crawl4ai
+    # via
+    #   crawl4ai
+    #   oci
 pypdfium2==5.14.0
     # via pdfplumber
 pypika==0.51.1
@@ -464,6 +480,7 @@ python-dateutil==2.9.0
     # via
     #   -r requirements.txt
     #   kubernetes
+    #   oci
     #   pandas
     #   posthog
 python-docx==1.1.2
@@ -480,9 +497,12 @@ python-jobspy==1.1.4
     # via -r requirements.txt
 python-multipart==0.0.32
     # via mcp
+python-pkcs11==0.9.4
+    # via oci
 pytz==2026.5
     # via
     #   apscheduler
+    #   oci
     #   pandas
 pywin32==312 ; sys_platform == 'win32'
     # via
@@ -656,6 +676,7 @@ unclecode-litellm==1.81.13
 urllib3==2.8.0
     # via
     #   kubernetes
+    #   oci
     #   requests
 uv==0.11.33
     # via crewai

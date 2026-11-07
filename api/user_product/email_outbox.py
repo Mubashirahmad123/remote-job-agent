@@ -26,6 +26,10 @@ _SEND_TIMEOUT_SECONDS = 30
 _MAX_ATTEMPTS = 8
 
 
+class LifecycleEmailDeliveryError(RuntimeError):
+    """Raised by scheduled workers when a batch contains delivery failures."""
+
+
 async def enqueue_lifecycle_email(
     session,
     *,
@@ -149,9 +153,11 @@ async def deliver_lifecycle_email_outbox(
     *,
     workspace_id: str,
     max_messages: int = 1,
+    raise_on_error: bool = False,
 ) -> int:
     """Attempt a bounded batch for one workspace; delivery is at-least-once."""
     delivered = 0
+    had_failure = False
     for _ in range(max_messages):
         claimed = await _claim_one(database, workspace_id)
         if claimed is None:
@@ -168,6 +174,7 @@ async def deliver_lifecycle_email_outbox(
                 timeout=_SEND_TIMEOUT_SECONDS,
             )
         except Exception as exc:
+            had_failure = True
             error_code = type(exc).__name__[:64]
             logger.warning(
                 "Lifecycle email delivery failed for outbox item %s (attempt %s, %s)",
@@ -191,6 +198,10 @@ async def deliver_lifecycle_email_outbox(
                 error_code=None,
             )
             delivered += 1
+    if had_failure and raise_on_error:
+        raise LifecycleEmailDeliveryError(
+            "One or more lifecycle emails failed; inspect outbox state before retrying"
+        )
     return delivered
 
 

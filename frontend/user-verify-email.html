@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#eef3ef">
+  <meta name="referrer" content="no-referrer">
+  <title>Verify your email · Job Agent</title>
+  <link rel="stylesheet" href="css/user-auth.css">
+</head>
+<body>
+  <main class="ua-shell">
+    <aside class="ua-aside">
+      <div class="ua-mark"><i>↗</i> JOB AGENT</div>
+      <div>
+        <h1>One quick check.</h1>
+        <p>Confirm this email address to activate your private workspace.</p>
+      </div>
+    </aside>
+    <section class="ua-main" aria-labelledby="verify-title">
+      <div class="ua-panel">
+        <h2 id="verify-title">Verify your email</h2>
+        <p class="ua-intro">We are checking your single-use verification link.</p>
+        <p class="ua-status" id="verificationStatus" role="status" aria-live="polite">Checking your link…</p>
+        <p class="ua-switch"><a class="ua-link" href="/user-login.html">Continue to sign in</a></p>
+      </div>
+    </section>
+  </main>
+  <script src="js/user-verify-email.js"></script>
+</body>
+</html>
