@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#eef3ef">
   <title>Sign in · Job Agent</title>
+  <script src="js/user-theme.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -14,6 +15,7 @@
   <main class="ua-shell">
     <aside class="ua-aside"><div class="ua-mark"><i>↗</i> JOB AGENT</div><div><h1>Work that fits your life.</h1><p>Your job search, profile, saved roles, and activity stay in your private workspace.</p></div><span class="ua-note">A calm place to run your search.</span></aside>
     <section class="ua-main" aria-labelledby="login-title"><div class="ua-panel">
+      <div class="ua-panel-toolbar"><button class="ua-theme-toggle" type="button" data-user-theme-toggle aria-label="Use dark mode" aria-pressed="false" title="Use dark mode"><svg data-theme-icon="dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.5A8.5 8.5 0 0 1 8.5 3.8 8.5 8.5 0 1 0 20.2 15.5Z"></path></svg><svg data-theme-icon="light" viewBox="0 0 24 24" aria-hidden="true" hidden><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg><span data-user-theme-label>Use dark mode</span></button></div>
       <p class="ua-kicker">Welcome back</p><h2 id="login-title">Sign in to your workspace</h2><p class="ua-intro">Use the email and password you chose when creating your account.</p>
       <form data-user-auth="login" novalidate>
         <label class="ua-field"><span>Email</span><input name="email" type="email" autocomplete="email" inputmode="email" autocapitalize="none" required autofocus></label>

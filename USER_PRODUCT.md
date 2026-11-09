@@ -28,8 +28,8 @@ on `main` stay unchanged.
 
 ## 2. Confirmed architecture decisions
 
-These decisions make the future product implementation-ready while preserving
-the current documentation-only status.
+These decisions guide the staged implementation without implying deployment
+readiness.
 
 ### Product, tenancy, and persistence
 
@@ -329,6 +329,11 @@ deliberately not yet a deployable public product:
   role, employer, industry, timezone, learnable-gap, constraint, and avoided
   stack preferences. The UI loads old versions and reports loading, save, and
   error states honestly. It never infers policy from CV facts.
+- The profile editor is a three-step form for role and experience, eligibility,
+  and preferences. Each step validates before continuing; users can return to
+  prior steps without losing entries, and the final save still creates one
+  immutable profile version. The UI makes clear that saving does not rematch
+  jobs and that existing results retain their original profile-version context.
 - Signup and password-reset requests enqueue lifecycle emails in PostgreSQL
   transactionally. The outbox contains no raw lifecycle token; a delivery
   attempt creates a single-use token in memory and stores only its hash.
@@ -346,6 +351,11 @@ deliberately not yet a deployable public product:
   `/api/user/v1/runs/evaluate` evaluates only the caller's stored jobs against
   the current profile, persists truthful run states and match evidence, and
   records both profile-version and job-observation provenance.
+- `frontend/user-dashboard.html` is the first user dashboard slice. It supports
+  manual job entry with optional verified facts, saved-job review, explicit
+  evaluation, prior-run selection, and evidence inspection using only
+  `/api/user/v1/*` endpoints. The other requested dashboard sections are
+  identified as unavailable until their own user-scoped workflows exist.
 - `/api/user/v1/materials` provides workspace-scoped reviewable material
   records. Generation uses an injectable adapter; without one, the route
   responds unavailable and never falls back to personal-agent credentials,
@@ -361,6 +371,24 @@ deliberately not yet a deployable public product:
 - `GET`/`DELETE /api/user/v1/settings/sessions` lets a user inspect and revoke
   only their own opaque sessions. The API exposes a generated session handle
   and timestamps, never a raw cookie or its persisted hash.
+- The user dashboard is intended to provide workspace-owned counterparts to
+  the personal dashboard's Command Deck, Scrape Monitor, Curated Jobs,
+  CV & Resume Studio, Auto-Apply, and Pipeline Tracker. These are separate
+  user-product workflows, not permission to reuse legacy endpoints or owner
+  data. Implement each section incrementally and keep it unavailable until its
+  user-scoped API and workflow are ready.
+- The user dashboard shell now has a persisted collapsible desktop rail,
+  mobile navigation drawer, and matching section names. Command Deck summarizes
+  only workspace profile/job/evaluation data; Curated Jobs provides the current
+  manual-posting and evidence-backed evaluation flow. Scrape Monitor, CV &
+  Resume Studio, Auto-Apply Cockpit, and Pipeline Tracker remain unavailable
+  pending their workspace-owned storage, APIs, worker boundaries, and safety
+  behavior. In particular, owner scraper, CV, apply, and tracker routes are
+  never substitutes for those product APIs.
+- User dashboard and account pages offer a persistent light/dark theme
+  preference, defaulting to the existing light palette. The setting is stored
+  only in browser local storage and does not change workspace data or API
+  behavior.
 - Password-reset request/confirmation endpoints now use an expiring, single-use
   hashed reset token, rotate the Argon2id password, and revoke every old
   session. A durable PostgreSQL outbox now queues emails for delivery; the OCI
@@ -385,12 +413,10 @@ deliberately not yet a deployable public product:
 
 Still intentionally absent: live job scraping, external material providers,
 CV upload/parsing, Object Storage, and scheduled workspace discovery/dispatch
-for background delivery. The password-reset API exists, but cannot be used
-until email delivery is configured. The new verify/reset pages complete only
-the account-lifecycle frontend slice; the rest of the user-product UI will be
-implemented in separate, reviewable steps. None of the legacy personal-agent
-pipeline has been made multi-tenant or authorized for public users by this
-foundation.
+for background delivery. The password-reset API exists, but cannot be used until email delivery is
+configured. Scraping, CV, auto-apply, and tracker UI/workflows remain separate
+future steps. None of the legacy personal-agent pipeline has been made
+multi-tenant or authorized for public users by this foundation.
 
 Related: `PM.md` §2.1 and §5 (Scenario A vs Scenario B), `ARCHITECTURE.md` §4b,
 `BACKEND.md`, `FRONTEND.md`, and `PRODUCTION.md` §9.

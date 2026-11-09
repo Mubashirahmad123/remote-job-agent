@@ -1,5 +1,20 @@
 # CHANGELOG.md
 
+## 2026-11-09 — user dashboard and theme continuation
+
+- Add the user workspace dashboard with Command Deck, Curated Jobs, a
+  collapsible desktop sidebar, and mobile navigation. Sections without
+  user-scoped workflows remain unavailable rather than calling personal-agent
+  services.
+- Add the persistent light/dark theme across account and dashboard pages. The
+  preference is browser-local and defaults to the existing light appearance.
+- Improve the user profile editor's staged validation and preserve entries when
+  navigating between steps. Expand lifecycle e2e coverage for profile and
+  theme behavior.
+- Update `USER_PRODUCT.md` and `PRODUCT.md` with the current capability and
+  production-configuration boundaries. No production variables or backend
+  integrations are changed by this work.
+
 ## 2026-11-05 — live ops triage: model retirement, funnel reconcile, Sheets quota, shadow run-id and provenance cleanup
 
 - **GLM dead leg fixed (live-verified).** Every GLM fallback call returned

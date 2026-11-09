@@ -3,7 +3,13 @@
   var form = document.getElementById('profileForm');
   if (!form) return;
   var status = form.querySelector('.ua-status');
-  var button = form.querySelector('button[type="submit"]');
+  var steps = Array.prototype.slice.call(form.querySelectorAll('[data-profile-step]'));
+  var stepLabel = document.getElementById('profileStepLabel');
+  var progress = document.getElementById('profileProgress');
+  var backButton = form.querySelector('[data-profile-back]');
+  var nextButton = form.querySelector('[data-profile-next]');
+  var saveButton = form.querySelector('[data-profile-save]');
+  var currentStep = 0;
 
   function list(value) {
     return value.split(',').map(function (item) { return item.trim(); }).filter(Boolean);
@@ -16,6 +22,36 @@
   function show(message, kind) {
     status.textContent = message;
     status.dataset.kind = kind || 'error';
+  }
+  function showStep(index, moveFocus) {
+    currentStep = index;
+    steps.forEach(function (step, stepIndex) {
+      step.hidden = stepIndex !== currentStep;
+    });
+    backButton.hidden = currentStep === 0;
+    nextButton.hidden = currentStep === steps.length - 1;
+    saveButton.hidden = currentStep !== steps.length - 1;
+    stepLabel.textContent = 'Step ' + (currentStep + 1) + ' of ' + steps.length + ': ' +
+      steps[currentStep].querySelector('legend').textContent.trim();
+    progress.value = currentStep + 1;
+    if (moveFocus) {
+      var firstField = steps[currentStep].querySelector('input, select, textarea');
+      if (firstField) firstField.focus();
+    }
+  }
+  function invalidField(stepIndex) {
+    var fields = steps[stepIndex].querySelectorAll('input, select, textarea');
+    for (var index = 0; index < fields.length; index += 1) {
+      if (!fields[index].checkValidity()) return fields[index];
+    }
+    return null;
+  }
+  function validateStep(stepIndex) {
+    var invalid = invalidField(stepIndex);
+    if (!invalid) return true;
+    invalid.reportValidity();
+    invalid.focus();
+    return false;
   }
   function setFields(policy) {
     var eligibility = policy.eligibility_requirements;
@@ -94,8 +130,20 @@
 
   form.addEventListener('submit', async function (event) {
     event.preventDefault();
-    if (!form.reportValidity()) return;
-    button.disabled = true;
+    if (currentStep < steps.length - 1) {
+      if (validateStep(currentStep)) showStep(currentStep + 1, true);
+      return;
+    }
+    for (var stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
+      var invalid = invalidField(stepIndex);
+      if (invalid) {
+        showStep(stepIndex, false);
+        invalid.reportValidity();
+        invalid.focus();
+        return;
+      }
+    }
+    saveButton.disabled = true;
     show('Saving your profile…', 'info');
     try {
       var response = await fetch('/api/user/v1/profile', {
@@ -115,13 +163,25 @@
         return;
       }
       var data = (await response.json()).data;
-      show('Profile version ' + data.version + ' saved.', 'success');
+      show(
+        'Profile version ' + data.version +
+          ' saved. Existing match results still reflect the profile version they were evaluated with.',
+        'success'
+      );
     } catch (_) {
       show('Cannot reach the server. Your profile was not saved; please try again.');
     } finally {
-      button.disabled = false;
+      saveButton.disabled = false;
     }
   });
 
+  nextButton.addEventListener('click', function () {
+    if (validateStep(currentStep)) showStep(currentStep + 1, true);
+  });
+  backButton.addEventListener('click', function () {
+    if (currentStep > 0) showStep(currentStep - 1, true);
+  });
+
+  showStep(0, false);
   load();
 }());

@@ -5,27 +5,42 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#eef3ef">
   <title>Set up your search · Job Agent</title>
+  <script src="js/user-theme.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/user-auth.css">
 </head>
-<body>
+<body class="ua-onboarding-page">
   <main class="ua-shell">
     <aside class="ua-aside">
-      <div class="ua-mark"><i>↗</i> JOB AGENT</div>
+      <div class="ua-mark">
+        <span class="ua-mark-icon" aria-hidden="true">
+          <svg viewBox="0 0 16 16" focusable="false"><path d="M3 13 13 3M5 3h8v8"></path></svg>
+        </span>
+        Job Agent
+      </div>
       <div>
-        <h1>Tell us what fits.</h1>
+        <p class="ua-aside-title">Tell us what fits.</p>
         <p>These are your confirmed requirements and preferences. We never infer them from CV facts.</p>
       </div>
     </aside>
     <section class="ua-main" aria-labelledby="onboarding-title">
       <div class="ua-panel">
-        <p class="ua-kicker">Step 1 of 3</p>
-        <h2 id="onboarding-title">Your job search profile</h2>
+        <div class="ua-panel-toolbar">
+          <button class="ua-theme-toggle" type="button" data-user-theme-toggle aria-label="Use dark mode" aria-pressed="false" title="Use dark mode">
+            <svg data-theme-icon="dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.5A8.5 8.5 0 0 1 8.5 3.8 8.5 8.5 0 1 0 20.2 15.5Z"></path></svg>
+            <svg data-theme-icon="light" viewBox="0 0 24 24" aria-hidden="true" hidden><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>
+            <span data-user-theme-label>Use dark mode</span>
+          </button>
+        </div>
+        <p class="ua-profile-progress" id="profileStepLabel" aria-live="polite">Step 1 of 3: Role and experience</p>
+        <progress class="ua-profile-progress-bar" id="profileProgress" max="3" value="1" aria-label="Profile setup progress"></progress>
+        <h1 id="onboarding-title">Your job search profile</h1>
         <p class="ua-intro">Eligibility is evaluated separately from preferences. Missing job evidence stays unknown for your review.</p>
+        <p class="ua-switch"><a class="ua-link" href="user-dashboard.html">Go to saved jobs</a></p>
         <form id="profileForm">
-          <fieldset>
+          <fieldset class="ua-profile-step" data-profile-step="role">
             <legend>Role and experience</legend>
             <label class="ua-field"><span>Profession</span>
               <select name="profession" required>
@@ -46,7 +61,7 @@
               <small>Only skills you confirm are used; CV content is not imported as policy.</small>
             </label>
           </fieldset>
-          <fieldset>
+          <fieldset class="ua-profile-step" data-profile-step="eligibility">
             <legend>Eligibility requirements</legend>
             <label class="ua-field"><span>Country where you live</span>
               <input name="residenceCountry" autocomplete="country-name" required>
@@ -67,7 +82,7 @@
               </select>
             </label>
           </fieldset>
-          <fieldset>
+          <fieldset class="ua-profile-step" data-profile-step="preferences">
             <legend>Preferences (not eligibility rules)</legend>
             <label class="ua-field"><span>Seniority preference</span>
               <select name="seniority" required>
@@ -105,9 +120,13 @@
             </label>
           </fieldset>
           <p class="ua-status" role="status" aria-live="polite"></p>
-          <button class="ua-submit" type="submit">Save search profile</button>
+          <div class="ua-profile-actions">
+            <button class="ua-profile-back" type="button" data-profile-back hidden>Back</button>
+            <button class="ua-submit" type="button" data-profile-next>Continue</button>
+            <button class="ua-submit" type="submit" data-profile-save hidden>Save search profile</button>
+          </div>
         </form>
-        <p class="ua-legal">Saving creates an immutable profile version. Earlier match evidence remains linked to the profile version it used.</p>
+        <p class="ua-legal">Each save creates an immutable profile version. Existing match results keep the profile version they were evaluated with; saving does not rematch jobs.</p>
       </div>
     </section>
   </main>
