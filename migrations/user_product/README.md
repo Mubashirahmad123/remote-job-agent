@@ -18,11 +18,11 @@ unpredictable, SHA-256-hashed opaque capability.
 The PostgreSQL integration test verifies row isolation for every tenant-owned
 table currently carrying an RLS policy: `profile_versions`,
 `workspace_integrations`, `lifecycle_email_outbox`, `job_observations`,
-`evaluation_runs`, `match_evidence`, and `material_records`. The four job and
-material tables use both `ENABLE` and `FORCE ROW LEVEL SECURITY`. The test
-uses a temporary runtime role that is neither a superuser, table owner, nor
-`BYPASSRLS` role; it exercises cross-workspace reads, updates, deletes,
-inserts, and missing transaction-local workspace context.
+`evaluation_runs`, `match_evidence`, `material_records`, and
+`workspace_scrape_runs`. The five job, run, match, and material tables use both
+`ENABLE` and `FORCE ROW LEVEL SECURITY`. The test uses a temporary runtime role
+that is neither a superuser, table owner, nor `BYPASSRLS` role; it exercises
+cross-workspace reads, writes, and missing transaction-local workspace context.
 
 CI runs the migrations and test against a disposable PostgreSQL service. To
 run it locally, apply the migrations with `USER_DATABASE_URL`, then set

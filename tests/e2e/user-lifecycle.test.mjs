@@ -181,6 +181,9 @@ test('user dashboard stores workspace jobs and evaluates with visible evidence',
       if (url === '/api/user/v1/jobs') {
         return { ok: true, status: 200, json: async () => ({ data: jobs }) };
       }
+      if (url === '/api/user/v1/scrapes?limit=20') {
+        return { ok: true, status: 200, json: async () => ({ data: [] }) };
+      }
       if (url === '/api/user/v1/runs/evaluate') {
         run = { id: 'run-1', status: 'completed', created_at: '2026-10-15T12:40:00Z' };
         return { ok: true, status: 201, json: async () => ({ data: run }) };
@@ -218,7 +221,8 @@ test('user dashboard stores workspace jobs and evaluates with visible evidence',
   assert.equal(document.getElementById('summaryJobs').textContent, '1');
   assert.equal(document.getElementById('jobsNavCount').textContent, '1');
   const unavailableSections = [...document.querySelectorAll('.ud-nav-disabled')].map((node) => node.textContent);
-  assert.ok(unavailableSections.some((label) => /Scrape Monitor/.test(label)));
+  assert.equal(document.querySelector('[data-user-view="scrape-monitor"]').disabled, false);
+  assert.ok(!unavailableSections.some((label) => /Scrape Monitor/.test(label)));
   assert.ok(unavailableSections.some((label) => /CV & Resume Studio/.test(label)));
   assert.ok(unavailableSections.some((label) => /Auto-Apply Cockpit/.test(label)));
   assert.ok(unavailableSections.some((label) => /Pipeline Tracker/.test(label)));
@@ -261,6 +265,88 @@ test('user dashboard stores workspace jobs and evaluates with visible evidence',
   assert.match(document.getElementById('matchesList').textContent, /Eligibility evidence/);
   assert.match(document.getElementById('matchesList').textContent, /<img src=x onerror=alert\(1\)>/);
   assert.equal(document.querySelectorAll('#matchesList img').length, 0);
+  assert.ok(calls.every((call) => call.url.startsWith('/api/user/v1/')));
+  dom.window.close();
+});
+
+test('user scrape monitor starts a manual workspace run and renders source history', async () => {
+  const calls = [];
+  const priorRun = {
+    id: 'scrape-old',
+    profile_version_id: 'profile-2',
+    evaluation_run_id: null,
+    status: 'failed',
+    source_results: [{ source: 'remoteok', status: 'failed', fetched_jobs: 0, saved_jobs: 0, error_code: 'source_unavailable' }],
+    events: [{ timestamp: '2026-10-14T12:00:00Z', type: 'run', source: null, level: 'error', message: 'Previous run did not complete.' }],
+    fetched_jobs: 0,
+    saved_jobs: 0,
+    error_code: 'all_sources_failed',
+    created_at: '2026-10-14T12:00:00Z',
+    started_at: '2026-10-14T12:00:01Z',
+    completed_at: '2026-10-14T12:00:05Z',
+  };
+  let runs = [priorRun];
+  const dom = await loadPage(
+    'user-dashboard.html',
+    'user-dashboard.js',
+    'https://app.example.test/user-dashboard.html',
+    async (url, options = {}) => {
+      calls.push({ url, options });
+      if (url === '/api/user/v1/profile') {
+        return { ok: true, status: 200, json: async () => ({ data: { id: 'profile-1', version: 3 } }) };
+      }
+      if (url === '/api/user/v1/jobs') return { ok: true, status: 200, json: async () => ({ data: [] }) };
+      if (url === '/api/user/v1/runs') return { ok: true, status: 200, json: async () => ({ data: [] }) };
+      if (url === '/api/user/v1/scrapes?limit=20') {
+        return { ok: true, status: 200, json: async () => ({ data: runs }) };
+      }
+      if (url === '/api/user/v1/scrapes' && options.method === 'POST') {
+        const newRun = {
+          id: 'scrape-1',
+          profile_version_id: 'profile-1',
+          evaluation_run_id: 'evaluation-1',
+          status: 'completed',
+          source_results: [
+            { source: 'remoteok', status: 'completed', fetched_jobs: 4, saved_jobs: 2 },
+            { source: 'remotive', status: 'empty', fetched_jobs: 0, saved_jobs: 0 },
+          ],
+          events: [
+            { timestamp: '2026-10-15T12:00:00Z', type: 'run', source: null, level: 'info', message: 'Manual scrape started with the saved profile.' },
+            { timestamp: '2026-10-15T12:00:01Z', type: 'source', source: 'remoteok', level: 'info', message: 'Found 4 postings and saved 2 new jobs.' },
+            { timestamp: '2026-10-15T12:00:02Z', type: 'source', source: 'remotive', level: 'warning', message: 'No matching postings found.' },
+            { timestamp: '2026-10-15T12:00:05Z', type: 'run', source: null, level: 'info', message: 'Scrape finished with 2 new jobs saved.' },
+          ],
+          fetched_jobs: 4,
+          saved_jobs: 2,
+          error_code: null,
+          created_at: '2026-10-15T12:00:00Z',
+          started_at: '2026-10-15T12:00:01Z',
+          completed_at: '2026-10-15T12:00:05Z',
+        };
+        runs = [newRun, priorRun];
+        return { ok: true, status: 202, json: async () => newRun };
+      }
+      return { ok: false, status: 404, json: async () => ({ detail: 'Unexpected request' }) };
+    },
+  );
+  const { document } = dom.window;
+  document.cookie = 'rja_user_csrf=csrf-test; Path=/';
+  await waitFor(() => document.getElementById('startScrape').disabled === false);
+
+  document.querySelector('[data-user-view="scrape-monitor"]').click();
+  assert.equal(document.getElementById('scrape-monitor').hidden, false);
+  document.getElementById('startScrape').click();
+  await waitFor(() => document.getElementById('scrapeMonitorEvents').textContent.includes('Scrape finished'));
+
+  const startRequest = calls.find((call) => call.url === '/api/user/v1/scrapes' && call.options.method === 'POST');
+  assert.equal(startRequest.options.headers['X-CSRF-Token'], 'csrf-test');
+  assert.match(document.getElementById('scrapeMonitorSummary').textContent, /Fetched4/);
+  assert.match(document.getElementById('scrapeMonitorBoards').textContent, /RemoteOK/);
+  assert.match(document.getElementById('scrapeMonitorBoards').textContent, /Remotive/);
+  assert.equal(document.querySelector('.ud-scrape-progress').getAttribute('aria-valuenow'), '100');
+  document.querySelector('[data-run-id="scrape-old"]').click();
+  assert.match(document.getElementById('scrapeMonitorEvents').textContent, /Previous run did not complete/);
+  assert.equal(document.getElementById('startScrape').disabled, false);
   assert.ok(calls.every((call) => call.url.startsWith('/api/user/v1/')));
   dom.window.close();
 });

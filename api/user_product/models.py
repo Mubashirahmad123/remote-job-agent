@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -187,6 +188,7 @@ class JobObservation(Base):
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     company: Mapped[str] = mapped_column(String(200), nullable=False)
     url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    source: Mapped[str | None] = mapped_column(String(32), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     facts_json: Mapped[str] = mapped_column(Text, nullable=False)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
@@ -220,6 +222,57 @@ class EvaluationRun(Base):
     evaluated_jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class WorkspaceScrapeRun(Base):
+    """Workspace-owned lifecycle and source diagnostics for one manual scrape."""
+
+    __tablename__ = "workspace_scrape_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'running', 'completed', 'partial', 'failed')",
+            name="ck_workspace_scrape_runs_status",
+        ),
+        CheckConstraint("fetched_jobs >= 0", name="ck_workspace_scrape_runs_fetched"),
+        CheckConstraint("saved_jobs >= 0", name="ck_workspace_scrape_runs_saved"),
+        UniqueConstraint("workspace_id", "id", name="uq_workspace_scrape_runs_workspace_id"),
+        ForeignKeyConstraint(
+            ["workspace_id", "profile_version_id"],
+            ["profile_versions.workspace_id", "profile_versions.id"],
+            ondelete="RESTRICT",
+            name="fk_workspace_scrape_runs_profile_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "evaluation_run_id"],
+            ["evaluation_runs.workspace_id", "evaluation_runs.id"],
+            ondelete="RESTRICT",
+            name="fk_workspace_scrape_runs_evaluation_workspace",
+        ),
+        Index("ix_workspace_scrape_runs_workspace_created", "workspace_id", "created_at"),
+        Index(
+            "uq_workspace_scrape_runs_active",
+            "workspace_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'running')"),
+            sqlite_where=text("status IN ('pending', 'running')"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    profile_version_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    evaluation_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    source_results_json: Mapped[str] = mapped_column(Text, nullable=False)
+    events_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    fetched_jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    saved_jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

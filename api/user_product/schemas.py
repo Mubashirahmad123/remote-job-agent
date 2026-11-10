@@ -1,5 +1,6 @@
-"""Public request models for the versioned user-product auth API."""
+"""Public request and response models for the versioned user-product APIs."""
 
+from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -158,6 +159,41 @@ class EvaluateJobsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     job_ids: list[str] | None = Field(default=None, max_length=100)
+
+
+class ScrapeSourceResult(BaseModel):
+    source: str
+    status: str
+    fetched_jobs: int
+    saved_jobs: int
+    error_code: str | None = None
+
+
+class ScrapeRunEvent(BaseModel):
+    timestamp: datetime
+    type: str
+    source: str | None = None
+    level: str
+    message: str
+
+
+class ScrapeRunResponse(BaseModel):
+    id: str
+    profile_version_id: str
+    evaluation_run_id: str | None
+    status: str
+    source_results: list[ScrapeSourceResult]
+    events: list[ScrapeRunEvent]
+    fetched_jobs: int
+    saved_jobs: int
+    error_code: str | None
+    created_at: datetime
+    started_at: datetime | None
+    completed_at: datetime | None
+
+
+class ScrapeRunListResponse(BaseModel):
+    data: list[ScrapeRunResponse]
 
 
 class MaterialRequest(BaseModel):

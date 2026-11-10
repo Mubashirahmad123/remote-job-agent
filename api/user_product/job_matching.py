@@ -162,6 +162,7 @@ def stored_job_payload(record: Any) -> dict[str, Any]:
         "title": record.title,
         "company": record.company,
         "url": record.url,
+        "source": record.source,
         "description": record.description,
         "facts": json.loads(record.facts_json),
         "observed_at": record.observed_at,

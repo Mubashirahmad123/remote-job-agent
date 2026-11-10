@@ -13,6 +13,7 @@ from api.user_product.models import (
     JobObservation,
     MatchEvidence,
     MaterialRecord,
+    WorkspaceScrapeRun,
 )
 
 
@@ -28,12 +29,14 @@ class WorkspaceRecordsRepository:
         self._workspace_id = workspace_id
 
     async def add_job(self, *, title: str, company: str, url: str | None,
-                      description: str | None, facts: dict[str, Any]) -> JobObservation:
+                      description: str | None, facts: dict[str, Any],
+                      source: str | None = None) -> JobObservation:
         job = JobObservation(
             workspace_id=self._workspace_id,
             title=title.strip(),
             company=company.strip(),
             url=url,
+            source=source,
             description=description,
             facts_json=json.dumps(facts, sort_keys=True, separators=(",", ":")),
         )
@@ -52,6 +55,15 @@ class WorkspaceRecordsRepository:
                 statement.order_by(JobObservation.observed_at.desc())
             )
         )
+
+    async def existing_job_urls(self, urls: set[str]) -> set[str]:
+        if not urls:
+            return set()
+        statement = select(JobObservation.url).where(
+            JobObservation.workspace_id == self._workspace_id,
+            JobObservation.url.in_(urls),
+        )
+        return {url for url in await self._session.scalars(statement) if url}
 
     async def create_run(self, *, profile_version_id: str) -> EvaluationRun:
         run = EvaluationRun(
@@ -149,5 +161,57 @@ class WorkspaceRecordsRepository:
             select(MaterialRecord).where(
                 MaterialRecord.workspace_id == self._workspace_id,
                 MaterialRecord.id == material_id,
+            )
+        )
+
+
+class WorkspaceScrapeRepository:
+    """Persistence operations fixed to one authenticated workspace."""
+
+    def __init__(self, session: AsyncSession, workspace_id: str) -> None:
+        self._session = session
+        self._workspace_id = workspace_id
+
+    async def create_run(
+        self, *, profile_version_id: str, source_results: list[dict[str, Any]]
+    ) -> WorkspaceScrapeRun:
+        run = WorkspaceScrapeRun(
+            workspace_id=self._workspace_id,
+            profile_version_id=profile_version_id,
+            source_results_json=json.dumps(
+                source_results, sort_keys=True, separators=(",", ":")
+            ),
+            status="pending",
+        )
+        self._session.add(run)
+        await self._session.flush()
+        return run
+
+    async def active_run(self) -> WorkspaceScrapeRun | None:
+        return await self._session.scalar(
+            select(WorkspaceScrapeRun)
+            .where(
+                WorkspaceScrapeRun.workspace_id == self._workspace_id,
+                WorkspaceScrapeRun.status.in_(("pending", "running")),
+            )
+            .order_by(WorkspaceScrapeRun.created_at.desc())
+            .limit(1)
+        )
+
+    async def run(self, run_id: str) -> WorkspaceScrapeRun | None:
+        return await self._session.scalar(
+            select(WorkspaceScrapeRun).where(
+                WorkspaceScrapeRun.workspace_id == self._workspace_id,
+                WorkspaceScrapeRun.id == run_id,
+            )
+        )
+
+    async def runs(self, limit: int = 20) -> list[WorkspaceScrapeRun]:
+        return list(
+            await self._session.scalars(
+                select(WorkspaceScrapeRun)
+                .where(WorkspaceScrapeRun.workspace_id == self._workspace_id)
+                .order_by(WorkspaceScrapeRun.created_at.desc())
+                .limit(limit)
             )
         )

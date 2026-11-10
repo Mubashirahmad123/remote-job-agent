@@ -87,6 +87,7 @@ from api.routers import (
     user_materials,
     user_profile,
     user_runs,
+    user_scrapes,
     user_settings,
 )
 
@@ -340,6 +341,7 @@ _USER_PRODUCT_ROUTERS = (
     user_settings,
     user_jobs,
     user_runs,
+    user_scrapes,
     user_materials,
 )
 

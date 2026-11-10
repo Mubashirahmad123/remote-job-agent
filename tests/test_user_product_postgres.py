@@ -29,9 +29,10 @@ from api.user_product.models import (
     MaterialRecord,
     ProfileVersion,
     WorkspaceIntegration,
+    WorkspaceScrapeRun,
 )
 from api.user_product.profiles import WorkspaceProfileRepository
-from api.user_product.records import WorkspaceRecordsRepository
+from api.user_product.records import WorkspaceRecordsRepository, WorkspaceScrapeRepository
 
 ADMIN_URL = os.getenv("USER_PRODUCT_TEST_ADMIN_URL")
 pytestmark = pytest.mark.skipif(
@@ -66,7 +67,8 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 await connection.exec_driver_sql(
                     "GRANT SELECT, INSERT, UPDATE, DELETE "
                     "ON profile_versions, workspace_integrations, lifecycle_email_outbox, "
-                    "job_observations, evaluation_runs, match_evidence, material_records TO "
+                    "job_observations, evaluation_runs, match_evidence, material_records, "
+                    "workspace_scrape_runs TO "
                     + role_name
                 )
             role_created = True
@@ -130,6 +132,11 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     content="workspace A material",
                     match_id=match_a.id,
                 )
+                scrape_a = await WorkspaceScrapeRepository(
+                    session, workspace_a.id
+                ).create_run(profile_version_id=profile_a.id, source_results=[])
+                scrape_a.status = "completed"
+                scrape_a.evaluation_run_id = run_a.id
             async with runtime_database.transaction(workspace_b.id) as session:
                 await WorkspaceProfileRepository(session, workspace_b.id).create_version(
                     {"profession": "sales"}
@@ -162,6 +169,11 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     content="workspace B material",
                     match_id=match_b.id,
                 )
+                scrape_b = await WorkspaceScrapeRepository(
+                    session, workspace_b.id
+                ).create_run(profile_version_id=profile_b.id, source_results=[])
+                scrape_b.status = "completed"
+                scrape_b.evaluation_run_id = run_b.id
 
             async with runtime_database.transaction(workspace_a.id) as session:
                 profiles = list(await session.scalars(select(ProfileVersion)))
@@ -171,6 +183,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 runs = list(await session.scalars(select(EvaluationRun)))
                 matches = list(await session.scalars(select(MatchEvidence)))
                 materials = list(await session.scalars(select(MaterialRecord)))
+                scrape_runs = list(await session.scalars(select(WorkspaceScrapeRun)))
                 assert [record.workspace_id for record in profiles] == [workspace_a.id]
                 assert [record.workspace_id for record in integrations] == [workspace_a.id]
                 assert [record.workspace_id for record in outbox_items] == [workspace_a.id]
@@ -178,6 +191,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 assert [record.workspace_id for record in runs] == [workspace_a.id]
                 assert [record.workspace_id for record in matches] == [workspace_a.id]
                 assert [record.workspace_id for record in materials] == [workspace_a.id]
+                assert [record.workspace_id for record in scrape_runs] == [workspace_a.id]
 
                 visible_profile = await session.scalar(
                     select(ProfileVersion).where(ProfileVersion.workspace_id == workspace_b.id)
@@ -204,6 +218,11 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 visible_material = await session.scalar(
                     select(MaterialRecord).where(MaterialRecord.workspace_id == workspace_b.id)
                 )
+                visible_scrape_run = await session.scalar(
+                    select(WorkspaceScrapeRun).where(
+                        WorkspaceScrapeRun.workspace_id == workspace_b.id
+                    )
+                )
                 assert visible_profile is None
                 assert visible_integration is None
                 assert visible_outbox is None
@@ -211,6 +230,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 assert visible_run is None
                 assert visible_match is None
                 assert visible_material is None
+                assert visible_scrape_run is None
 
                 affected = await session.execute(
                     update(ProfileVersion)
@@ -242,11 +262,18 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     .values(content="tampered")
                 )
                 assert affected.rowcount == 0
+                affected = await session.execute(
+                    update(WorkspaceScrapeRun)
+                    .where(WorkspaceScrapeRun.workspace_id == workspace_b.id)
+                    .values(error_code="tampered")
+                )
+                assert affected.rowcount == 0
                 for model in (
                     JobObservation,
                     EvaluationRun,
                     MatchEvidence,
                     MaterialRecord,
+                    WorkspaceScrapeRun,
                 ):
                     affected = await session.execute(
                         delete(model).where(model.workspace_id == workspace_b.id)
@@ -279,10 +306,34 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
             with pytest.raises(DBAPIError):
                 async with runtime_database.transaction(workspace_a.id) as session:
                     session.add(
+                        WorkspaceScrapeRun(
+                            workspace_id=workspace_b.id,
+                            profile_version_id=profile_b.id,
+                            status="completed",
+                            source_results_json="[]",
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction(workspace_a.id) as session:
+                    session.add(
                         WorkspaceIntegration(
                             workspace_id=workspace_b.id,
                             provider="mistral",
                             vault_secret_ref=f"vault://{role_suffix}/b",
+                        )
+                    )
+                    await session.flush()
+
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction() as session:
+                    session.add(
+                        WorkspaceScrapeRun(
+                            workspace_id=workspace_a.id,
+                            profile_version_id=profile_a.id,
+                            status="completed",
+                            source_results_json="[]",
                         )
                     )
                     await session.flush()
@@ -362,6 +413,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 assert list(await session.scalars(select(EvaluationRun))) == []
                 assert list(await session.scalars(select(MatchEvidence))) == []
                 assert list(await session.scalars(select(MaterialRecord))) == []
+                assert list(await session.scalars(select(WorkspaceScrapeRun))) == []
 
             with pytest.raises(DBAPIError):
                 async with runtime_database.transaction() as session:
@@ -425,6 +477,18 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     )
                     await session.flush()
 
+            with pytest.raises(DBAPIError):
+                async with runtime_database.transaction() as session:
+                    session.add(
+                        WorkspaceScrapeRun(
+                            workspace_id=workspace_a.id,
+                            profile_version_id=profile_a.id,
+                            status="completed",
+                            source_results_json="[]",
+                        )
+                    )
+                    await session.flush()
+
             async with runtime_database.transaction(workspace_b.id) as session:
                 own_profile = await session.scalar(select(ProfileVersion))
                 own_integration = await session.scalar(select(WorkspaceIntegration))
@@ -433,6 +497,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 own_run = await session.scalar(select(EvaluationRun))
                 own_match = await session.scalar(select(MatchEvidence))
                 own_material = await session.scalar(select(MaterialRecord))
+                own_scrape_run = await session.scalar(select(WorkspaceScrapeRun))
                 assert own_profile is not None and own_profile.workspace_id == workspace_b.id
                 assert own_integration is not None and own_integration.workspace_id == workspace_b.id
                 assert own_outbox is not None and own_outbox.workspace_id == workspace_b.id
@@ -440,6 +505,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 assert own_run is not None and own_run.workspace_id == workspace_b.id
                 assert own_match is not None and own_match.workspace_id == workspace_b.id
                 assert own_material is not None and own_material.workspace_id == workspace_b.id
+                assert own_scrape_run is not None and own_scrape_run.workspace_id == workspace_b.id
 
             async with runtime_database.transaction() as session:
                 role = (
@@ -469,7 +535,8 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                                   'job_observations',
                                   'evaluation_runs',
                                   'match_evidence',
-                                  'material_records'
+                                  'material_records',
+                                  'workspace_scrape_runs'
                               )
                             """
                         )
@@ -483,6 +550,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     "evaluation_runs",
                     "match_evidence",
                     "material_records",
+                    "workspace_scrape_runs",
                 }
                 assert all(row.relrowsecurity and row.relforcerowsecurity for row in policies)
                 assert all(row.table_owner != role_name for row in policies)

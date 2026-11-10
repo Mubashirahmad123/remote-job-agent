@@ -354,8 +354,11 @@ deliberately not yet a deployable public product:
 - `frontend/user-dashboard.html` is the first user dashboard slice. It supports
   manual job entry with optional verified facts, saved-job review, explicit
   evaluation, prior-run selection, and evidence inspection using only
-  `/api/user/v1/*` endpoints. The other requested dashboard sections are
-  identified as unavailable until their own user-scoped workflows exist.
+  `/api/user/v1/*` endpoints. The Scrape Monitor slice adds an authenticated
+  manual run, live terminal-style events, board status, progress, selectable
+  run history, polling, and automatic evaluation evidence for new jobs. These
+  use only workspace APIs and persistence. The other requested dashboard
+  sections remain unavailable until their own user-scoped workflows exist.
 - `/api/user/v1/materials` provides workspace-scoped reviewable material
   records. Generation uses an injectable adapter; without one, the route
   responds unavailable and never falls back to personal-agent credentials,
@@ -379,12 +382,27 @@ deliberately not yet a deployable public product:
   user-scoped API and workflow are ready.
 - The user dashboard shell now has a persisted collapsible desktop rail,
   mobile navigation drawer, and matching section names. Command Deck summarizes
-  only workspace profile/job/evaluation data; Curated Jobs provides the current
-  manual-posting and evidence-backed evaluation flow. Scrape Monitor, CV &
-  Resume Studio, Auto-Apply Cockpit, and Pipeline Tracker remain unavailable
-  pending their workspace-owned storage, APIs, worker boundaries, and safety
-  behavior. In particular, owner scraper, CV, apply, and tracker routes are
-  never substitutes for those product APIs.
+  only workspace profile/job/evaluation data; Curated Jobs provides manual
+  posting and evidence-backed evaluation. Scrape Monitor starts a manual run
+  against RemoteOK, Remotive, Arbeitnow, Himalayas, Jobicy, The Muse,
+  Working Nomads, and We Work Remotely's programming and DevOps RSS feeds
+  through independent adapters; it saves matching postings, structured
+  terminal events, and per-source run results to the authenticated workspace
+  and evaluates newly saved jobs against the exact saved profile version. It
+  does not use the personal scraper, schedule runs, or send profile eligibility,
+  preferences, or skills to providers. Remotive and Jobicy receive at most
+  three saved target-role strings as public search terms; The Muse receives
+  only the verified software/IT category and reports unsupported professions
+  as a source failure. Credentialed Adzuna, the personal scraper's HTML/browser
+  boards, and its optional JobSpy/Crawl4AI passes are not yet included; board
+  parity is being built in stages. The run currently executes
+  as an in-process FastAPI background task; a process restart can interrupt it,
+  so this is not a durable production worker. Live provider responses and
+  production network behavior remain unverified. CV & Resume Studio,
+  Auto-Apply Cockpit, and Pipeline Tracker remain unavailable pending their
+  workspace-owned storage, APIs, worker boundaries, and safety behavior.
+  Owner CV, apply, and tracker routes are never substitutes for those product
+  APIs.
 - User dashboard and account pages offer a persistent light/dark theme
   preference, defaulting to the existing light palette. The setting is stored
   only in browser local storage and does not change workspace data or API
@@ -404,19 +422,21 @@ deliberately not yet a deployable public product:
   database with a temporary non-owner, non-superuser runtime role. It verifies
   cross-workspace reads, writes, updates and deletes are blocked for profile,
   integration, email-outbox, job, run, match, and material rows; missing
-  workspace context fails closed; and transaction-local workspace context does
-  not survive connection reuse. CI migrates a disposable PostgreSQL service and
-  runs these RLS tests. **Local PostgreSQL validation requires
+  workspace context fails closed for the scrape-run table too; and
+  transaction-local workspace context does not survive connection reuse. CI
+  migrates a disposable PostgreSQL service and runs these RLS tests. **Local
+  PostgreSQL validation requires
   `USER_PRODUCT_TEST_ADMIN_URL` env var to be set** — without it, the test is
   skipped (as observed in current session). Local validation remains an
   environment configuration gap.
 
-Still intentionally absent: live job scraping, external material providers,
-CV upload/parsing, Object Storage, and scheduled workspace discovery/dispatch
-for background delivery. The password-reset API exists, but cannot be used until email delivery is
-configured. Scraping, CV, auto-apply, and tracker UI/workflows remain separate
-future steps. None of the legacy personal-agent pipeline has been made
-multi-tenant or authorized for public users by this foundation.
+Still intentionally absent: scheduled/durable workspace scraping, external
+material providers, CV upload/parsing, Object Storage, and scheduled workspace
+discovery/dispatch for background delivery. The password-reset API exists, but
+cannot be used until email delivery is configured. CV, auto-apply, and tracker
+UI/workflows remain separate future steps. None of the legacy personal-agent
+pipeline has been made multi-tenant or authorized for public users by this
+foundation.
 
 Related: `PM.md` §2.1 and §5 (Scenario A vs Scenario B), `ARCHITECTURE.md` §4b,
 `BACKEND.md`, `FRONTEND.md`, and `PRODUCTION.md` §9.

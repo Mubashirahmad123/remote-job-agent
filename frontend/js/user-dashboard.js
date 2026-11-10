@@ -14,6 +14,11 @@
   var runPicker = document.getElementById('runPicker');
   var runsStatus = document.getElementById('runsStatus');
   var matchesList = document.getElementById('matchesList');
+  var scrapeProfileState = document.getElementById('scrapeProfileState');
+  var scrapeProfilePanel = document.getElementById('scrapeProfilePanel');
+  var startScrapeButton = document.getElementById('startScrape');
+  var scrapeStatus = document.getElementById('scrapeStatus');
+  var scrapeHistory = document.getElementById('scrapeHistory');
   var sidebar = document.getElementById('userSidebar');
   var sidebarBrand = document.getElementById('userSidebarBrand');
   var sidebarScrim = document.getElementById('userSidebarScrim');
@@ -25,8 +30,12 @@
   var jobs = [];
   var runs = [];
   var selectedRunId = '';
+  var scrapeRuns = [];
+  var scrapeActive = false;
+  var scrapePollTimer = null;
+  var selectedScrapeRunId = '';
   var mobileNavOpen = false;
-  var viewTitles = {'command-deck': 'Command Deck', 'curated-jobs': 'Curated Jobs'};
+  var viewTitles = {'command-deck': 'Command Deck', 'curated-jobs': 'Curated Jobs', 'scrape-monitor': 'Scrape Monitor'};
 
   function csrf() {
     var match = document.cookie.match(/(?:^|; )rja_user_csrf=([^;]*)/);
@@ -64,6 +73,9 @@
   }
   function canEvaluate() {
     evaluateButton.disabled = !profile || jobs.length === 0;
+  }
+  function canStartScrape() {
+    startScrapeButton.disabled = !profile || scrapeActive;
   }
   function isMobile() {
     return window.matchMedia && window.matchMedia('(max-width: 768px)').matches;
@@ -156,6 +168,9 @@
       var readyMessage = 'Version ' + profile.version + ' is ready. Saving a new version will not change existing evaluations.';
       profileState.textContent = readyMessage;
       jobsProfileState.textContent = readyMessage;
+      scrapeProfilePanel.dataset.state = 'ready';
+      scrapeProfileState.textContent = 'Version ' + profile.version + ' will be used for this run.';
+      canStartScrape();
       document.getElementById('summaryNextStep').textContent = jobs.length
         ? 'Evaluate your saved jobs against profile version ' + profile.version + '.'
         : 'Add a posting you find, then evaluate it against profile version ' + profile.version + '.';
@@ -164,6 +179,9 @@
     var missingMessage = 'Set up a search profile before evaluating jobs. Your saved postings remain here.';
     profileState.textContent = missingMessage;
     jobsProfileState.textContent = missingMessage;
+    scrapeProfilePanel.dataset.state = 'missing';
+    scrapeProfileState.textContent = 'Create a search profile before starting a scrape.';
+    canStartScrape();
     document.getElementById('summaryNextStep').textContent = 'Create your search profile, then add postings you want to review.';
   }
   function renderJobs() {
@@ -297,6 +315,8 @@
         var message = await errorMessage(response, 'Your search profile could not be checked.');
         setStatus(profileState, message, 'error');
         setStatus(jobsProfileState, message, 'error');
+        setStatus(scrapeProfileState, message, 'error');
+        scrapeProfilePanel.dataset.state = 'missing';
         document.getElementById('summaryNextStep').textContent = 'Your profile could not be checked. Retry by refreshing this page.';
         return;
       }
@@ -307,6 +327,7 @@
       var message = 'Cannot reach the server to check your search profile.';
       setStatus(profileState, message, 'error');
       setStatus(jobsProfileState, message, 'error');
+      setStatus(scrapeProfileState, message, 'error');
       document.getElementById('summaryNextStep').textContent = message;
     }
   }
@@ -353,6 +374,187 @@
       document.getElementById('summaryLatestRun').textContent = 'Evaluation history is unavailable.';
     }
   }
+  function scrapeStatusLabel(status) {
+    var labels = {
+      pending: 'Waiting to start',
+      running: 'Running',
+      completed: 'Completed',
+      partial: 'Partially completed',
+      failed: 'Failed',
+      empty: 'No matching postings'
+    };
+    return labels[status] || 'Status unavailable';
+  }
+  function scrapeErrorLabel(code) {
+    var labels = {
+      source_unavailable: 'The board could not be reached.',
+      invalid_source_response: 'The board returned an unexpected response.',
+      response_too_large: 'The board response exceeded the size limit.',
+      profile_roles_missing: 'Add target roles to your profile.',
+      all_sources_failed: 'No supported board completed this run.',
+      scrape_run_failed: 'The run could not be completed.'
+    };
+    return labels[code] || 'This source did not complete.';
+  }
+  function sourceLabel(source) {
+    return source === 'remoteok' ? 'RemoteOK' : source === 'remotive' ? 'Remotive' : source;
+  }
+  function renderScrapeDetail(run) {
+    var status = document.getElementById('scrapeMonitorStatus');
+    var runMeta = document.getElementById('scrapeRunMeta');
+    var progress = document.getElementById('scrapeMonitorProgress');
+    var progressTrack = progress.parentElement;
+    var summary = document.getElementById('scrapeMonitorSummary');
+    var boards = document.getElementById('scrapeMonitorBoards');
+    var events = document.getElementById('scrapeMonitorEvents');
+    var state = run ? run.status : 'idle';
+    var sources = run && Array.isArray(run.source_results) ? run.source_results : [];
+    var finished = sources.filter(function (source) {
+      return ['completed', 'empty', 'failed'].indexOf(source.status) !== -1;
+    }).length;
+    var running = sources.some(function (source) { return source.status === 'running'; });
+    var percent = state === 'completed' || state === 'partial' || state === 'failed'
+      ? 100
+      : sources.length ? Math.round(((finished + (running ? 0.5 : 0)) / sources.length) * 100) : 0;
+    var statusText = !run ? 'Ready' : state === 'completed' ? 'Complete'
+      : state === 'partial' ? 'Complete with source failures'
+        : state === 'failed' ? 'Failed'
+          : state === 'running' ? 'Scanning boards' : 'Queued';
+    status.textContent = statusText;
+    status.dataset.status = state;
+    runMeta.textContent = run ? state + ' · ' + run.id : 'Waiting for a scrape';
+    progress.style.transform = 'scaleX(' + (percent / 100) + ')';
+    progressTrack.setAttribute('aria-valuenow', String(percent));
+    summary.replaceChildren();
+    boards.replaceChildren();
+    events.replaceChildren();
+
+    if (run) {
+      [
+        ['Fetched', run.fetched_jobs],
+        ['Saved', run.saved_jobs],
+        ['Boards', finished + '/' + sources.length],
+        ['Failures', sources.filter(function (source) { return source.status === 'failed'; }).length]
+      ].forEach(function (stat) {
+        var item = element('div', 'ud-scrape-stat');
+        item.appendChild(element('span', '', stat[0]));
+        item.appendChild(element('strong', '', String(stat[1])));
+        summary.appendChild(item);
+      });
+    }
+
+    if (!sources.length) {
+      boards.appendChild(element('p', 'ud-scrape-empty', 'Board diagnostics will appear as the run progresses.'));
+    } else {
+      sources.forEach(function (source) {
+        var row = element('div', 'ud-scrape-board-row');
+        row.dataset.status = source.status;
+        row.appendChild(element('span', 'ud-scrape-board-dot'));
+        row.appendChild(element('strong', '', sourceLabel(source.source)));
+        row.appendChild(element('span', '', scrapeStatusLabel(source.status)));
+        row.appendChild(element('b', '', String(source.fetched_jobs || 0)));
+        if (source.status === 'failed') {
+          row.title = scrapeErrorLabel(source.error_code);
+          row.setAttribute('aria-label', sourceLabel(source.source) + ': ' + scrapeErrorLabel(source.error_code));
+        }
+        boards.appendChild(row);
+      });
+    }
+
+    var runEvents = run && Array.isArray(run.events) ? run.events : [];
+    if (!runEvents.length) {
+      events.appendChild(element('p', 'ud-scrape-empty', 'Waiting for structured scraper events…'));
+    } else {
+      runEvents.forEach(function (entry) {
+        var line = element('div', 'ud-scrape-event');
+        line.dataset.level = entry.level || 'info';
+        var date = new Date(entry.timestamp);
+        line.appendChild(element('time', '', Number.isNaN(date.getTime())
+          ? '--:--:--'
+          : date.toLocaleTimeString([], {hour12: false})));
+        line.appendChild(element('span', 'ud-scrape-event-prefix',
+          entry.source ? '[' + sourceLabel(entry.source) + ']' : '[RUN]'));
+        line.appendChild(element('span', '', entry.message || ''));
+        events.appendChild(line);
+      });
+      events.scrollTop = events.scrollHeight;
+    }
+  }
+  function renderScrapeRuns() {
+    scrapeHistory.replaceChildren();
+    if (!scrapeRuns.length) {
+      setStatus(scrapeStatus, 'No scrape runs yet. Start one to search the supported public boards.', 'info');
+      renderScrapeDetail(null);
+      return;
+    }
+    setStatus(scrapeStatus, scrapeRuns.length + (scrapeRuns.length === 1 ? ' run recorded.' : ' runs recorded.'), 'success');
+    scrapeRuns.forEach(function (run) {
+      var button = element('button', 'ud-scrape-history-item');
+      button.type = 'button';
+      button.dataset.runId = run.id;
+      button.setAttribute('aria-pressed', run.id === selectedScrapeRunId ? 'true' : 'false');
+      if (run.id === selectedScrapeRunId) button.classList.add('is-active');
+      var identity = element('span');
+      identity.appendChild(element('strong', '', scrapeStatusLabel(run.status)));
+      identity.appendChild(element('small', '', formatDate(run.created_at)));
+      button.appendChild(identity);
+      button.appendChild(element('span', 'ud-scrape-history-count', String(run.saved_jobs || 0) + ' jobs'));
+      scrapeHistory.appendChild(button);
+    });
+    var selectedRun = scrapeRuns.find(function (run) { return run.id === selectedScrapeRunId; });
+    if (!selectedRun) {
+      selectedRun = scrapeRuns[0];
+      selectedScrapeRunId = selectedRun.id;
+    }
+    renderScrapeDetail(selectedRun);
+  }
+  function scheduleScrapePoll() {
+    if (scrapePollTimer !== null) window.clearTimeout(scrapePollTimer);
+    scrapePollTimer = window.setTimeout(function () {
+      scrapePollTimer = null;
+      loadScrapes();
+    }, 2000);
+  }
+  async function loadScrapes() {
+    var wasActive = scrapeActive;
+    try {
+      var response = await fetch('/api/user/v1/scrapes?limit=20', {credentials: 'same-origin'});
+      if (redirectIfUnauthorized(response)) return;
+      if (!response.ok) {
+        setStatus(scrapeStatus, await errorMessage(response, 'Scrape history could not be loaded.'), 'error');
+        return;
+      }
+      var data = (await response.json()).data;
+      scrapeRuns = Array.isArray(data) ? data : [];
+      if (!scrapeRuns.some(function (run) { return run.id === selectedScrapeRunId; })) {
+        selectedScrapeRunId = '';
+      }
+      scrapeActive = scrapeRuns.some(function (run) {
+        return run.status === 'pending' || run.status === 'running';
+      });
+      if (scrapeActive && !selectedScrapeRunId) {
+        selectedScrapeRunId = scrapeRuns.find(function (run) {
+          return run.status === 'pending' || run.status === 'running';
+        }).id;
+      }
+      renderScrapeRuns();
+      canStartScrape();
+      if (scrapeActive) {
+        setStatus(scrapeStatus, 'A scrape is running. This page checks for updates automatically.', 'info');
+        scheduleScrapePoll();
+      } else {
+        if (scrapePollTimer !== null) window.clearTimeout(scrapePollTimer);
+        scrapePollTimer = null;
+        if (wasActive) {
+          await Promise.all([loadJobs(), loadRuns()]);
+        }
+      }
+    } catch (_) {
+      setStatus(scrapeStatus, 'Cannot reach the server to load scrape history.', 'error');
+      if (scrapeActive) scheduleScrapePoll();
+    }
+  }
+  renderScrapeDetail(null);
   function jobFacts() {
     var form = jobForm.elements;
     var remoteCountries = list(form.remoteCountries.value);
@@ -437,9 +639,46 @@
       canEvaluate();
     }
   });
+  startScrapeButton.addEventListener('click', async function () {
+    if (!profile || scrapeActive) return;
+    var csrfToken = csrf();
+    if (!csrfToken) {
+      setStatus(scrapeStatus, 'Your session security token is missing. Sign in again before starting a scrape.', 'error');
+      return;
+    }
+    startScrapeButton.disabled = true;
+    setStatus(scrapeStatus, 'Starting a manual search with your saved profile…', 'info');
+    try {
+      var response = await fetch('/api/user/v1/scrapes', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {'X-CSRF-Token': csrfToken}
+      });
+      if (redirectIfUnauthorized(response)) return;
+      if (!response.ok) {
+        setStatus(scrapeStatus, await errorMessage(response, 'The scrape could not be started.'), 'error');
+        await loadScrapes();
+        return;
+      }
+      var startedRun = await response.json();
+      selectedScrapeRunId = startedRun.id;
+      scrapeActive = true;
+      await loadScrapes();
+    } catch (_) {
+      setStatus(scrapeStatus, 'Cannot reach the server. The scrape could not be confirmed.', 'error');
+    } finally {
+      canStartScrape();
+    }
+  });
   runPicker.addEventListener('change', function () {
     selectedRunId = runPicker.value;
     loadMatches(selectedRunId);
+  });
+  scrapeHistory.addEventListener('click', function (event) {
+    var button = event.target.closest('[data-run-id]');
+    if (!button) return;
+    selectedScrapeRunId = button.dataset.runId;
+    renderScrapeRuns();
   });
 
   navItems.forEach(function (item) {
@@ -493,5 +732,5 @@
   }
   var initialView = window.location.hash.slice(1);
   if (viewTitles[initialView]) switchView(initialView);
-  Promise.all([loadProfile(), loadJobs(), loadRuns()]);
+  Promise.all([loadProfile(), loadJobs(), loadRuns(), loadScrapes()]);
 }());

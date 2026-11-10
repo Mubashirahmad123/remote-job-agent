@@ -107,7 +107,7 @@ against CV content/model/schema; old primary bare JSON is not used as a fallback
 Read endpoints do not generate embeddings; new scoring occurs during curation,
 not when opening the dashboard. Tests: `tests/test_multi_cv_semantic.py`.
 
-### Deferred user product / independent cache work (2026-10-15)
+### User product / independent cache work (2026-10-15)
 
 - CV upload and gap analysis are **not scheduled for personal `main`**. The
   former Phase 2.1a proposal is superseded by the future `user` product in
@@ -119,6 +119,23 @@ not when opening the dashboard. Tests: `tests/test_multi_cv_semantic.py`.
 - Do not add a shared-profile upload endpoint or silently fall back to the
   owner's `.env`, CV, Sheet or provider quota. Choose credential custody and
   deployment model before finalizing the API contracts.
+- The workspace API also provides manual public-board scraping:
+  `POST /api/user/v1/scrapes` (session + CSRF + saved profile required),
+  `GET /api/user/v1/scrapes?limit=20`, and
+  `GET /api/user/v1/scrapes/{run_id}`. These routes are registered with the
+  separate user-product router group, not the personal API. Independent,
+  bounded adapters cover RemoteOK, Remotive, Arbeitnow, Himalayas, Jobicy,
+  The Muse, Working Nomads, and the We Work Remotely programming/DevOps RSS
+  feeds. They persist source-level outcomes, structured terminal events,
+  workspace-owned postings, and evaluation evidence. Remotive and Jobicy
+  receive up to three target-role strings; The Muse receives only the
+  verified software/IT category and fails explicitly for unsupported
+  professions. Eligibility, preferences, and confirmed skills are not sent to
+  providers. Credentialed Adzuna and personal HTML/browser/optional
+  JobSpy/Crawl4AI sources remain future parity work. Runs are manually triggered
+  and execute through FastAPI in-process background tasks; they are not durable
+  across process restarts. Provider response contracts and production network
+  behavior remain unverified.
 - Cache backend seam (2.1b) remains independent low-priority work: wrap the TTL
   store, retain in-process default, and add a multi-worker warning. No Redis
   now. See `PM.md` §2.1.
