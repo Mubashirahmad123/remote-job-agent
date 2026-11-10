@@ -1,0 +1,16 @@
+{
+  "goal_id": "profile-jobs-materials",
+  "status": "building",
+  "iteration": 2,
+  "builder_model": "GPT:5.6-Luna",
+  "inspector_model": "GPT:5.6-Sol",
+  "initial_sha": "0e9bfb4ff7951fe7a8207b5798bc3e16b0e5df1f",
+  "created_at": "2026-11-05T17:50:00+05:30",
+  "history": [
+    {
+      "iteration": 1,
+      "verdict": "FAIL",
+      "summary": "The implementation commit depends on untracked foundation modules and migrations absent from HEAD."
+    }
+  ]
+}
