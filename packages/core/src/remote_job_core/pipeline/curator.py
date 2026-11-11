@@ -16,16 +16,23 @@ load_dotenv()
 # IMPORTS
 # =============================================================================
 
-from agents.scrapper import is_allowed_location
+import sys
+from pathlib import Path
+# Ensure project root is on sys.path for tools/ imports
+_PROJECT_ROOT = Path(__file__).resolve().parents[4]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+from remote_job_core.pipeline.scrapers.scrapper import is_allowed_location
 from tools.sheet_writer import append_rows, get_all_rows, get_sheet, get_or_create_worksheet
-from tools.cv_parser import parse_cv, CVParseError
-from tools.deduplicator import load_seen_hashes, save_seen_hashes
+from remote_job_core.materials.cv_parser import parse_cv, CVParseError
+from remote_job_core.pipeline.deduplicator import load_seen_hashes, save_seen_hashes
 from tools.yield_tracker import YieldTracker, count_by_source
-from tools.cv_library import get_library as _get_cv_library
+from remote_job_core.materials.cv_library import get_library as _get_cv_library
 
 # Try to import semantic matcher (Phase 2 feature)
 try:
-    from tools.embedding_matcher import (
+    from remote_job_core.materials.embedding_matcher import (
         score_semantic, CVEmbeddingCache, SENTENCE_AVAILABLE, FAISS_AVAILABLE,
     )
     SEMANTIC_AVAILABLE = SENTENCE_AVAILABLE and FAISS_AVAILABLE

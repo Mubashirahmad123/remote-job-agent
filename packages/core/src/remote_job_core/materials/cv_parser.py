@@ -12,8 +12,8 @@ import hashlib
 from pathlib import Path
 from datetime import datetime
 from dotenv import load_dotenv
-from tools.glm_client import DEFAULT_MODEL as _GLM_DEFAULT_MODEL
-from tools.glm_client import resolve_model as _resolve_glm_model
+from remote_job_core.llm.glm_client import DEFAULT_MODEL as _GLM_DEFAULT_MODEL
+from remote_job_core.llm.glm_client import resolve_model as _resolve_glm_model
 
 load_dotenv()
 

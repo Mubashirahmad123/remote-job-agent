@@ -187,7 +187,7 @@ class CVLibrary:
         """Parse and cache profile for a single CV entry (idempotent)."""
         if entry["profile"] is None:
             try:
-                from tools.cv_parser import parse_cv
+                from remote_job_core.materials.cv_parser import parse_cv
                 entry["profile"] = parse_cv(entry["path"])
             except Exception as e:
                 print(f"Warning: Could not parse CV '{entry['name']}': {e}")
@@ -226,7 +226,7 @@ class CVLibrary:
             cached = self._pick_cache[cache_key]
             return cached["cv_path"], cached["cv_profile"], cached.get("result")
 
-        from tools.cv_matcher import CVMatcher
+        from remote_job_core.materials.cv_matcher import CVMatcher
 
         best_path: Optional[str] = None
         best_profile: Optional[Dict] = None

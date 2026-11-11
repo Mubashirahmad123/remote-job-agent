@@ -17,6 +17,10 @@ import html as _html
 # unverified request, it should be loud.
 
 
+# =============================================================================
+# RSS PARSER
+# =============================================================================
+
 # ---- feedparser for RSS ----
 try:
     import feedparser
@@ -26,7 +30,7 @@ except ImportError:
 
 # ---- Detail page cache for truncated summaries ----
 try:
-    from tools.detail_cache import DetailCache
+    from remote_job_core.pipeline.detail_cache import DetailCache
     _detail_cache = DetailCache()
     print("detail cache is available")
 except ImportError:

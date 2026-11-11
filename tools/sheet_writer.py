@@ -8,14 +8,14 @@ from pathlib import Path
 # Ensure project root is on sys.path so that 'tools' package is importable
 _project_root = Path(__file__).resolve().parents[1]
 if str(_project_root) not in sys.path:
-    sys.path.insert(0, str(_project_root))
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
 import gspread
 from google.oauth2.service_account import Credentials
 import traceback
 from datetime import datetime
 from dotenv import load_dotenv
-from tools.deduplicator import add_job_fingerprint, job_fingerprint, normalize_url
+from remote_job_core.pipeline.deduplicator import add_job_fingerprint, job_fingerprint, normalize_url
 from datetime import datetime, timedelta
 
 
