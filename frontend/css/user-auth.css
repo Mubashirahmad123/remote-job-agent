@@ -147,3 +147,9 @@ fieldset legend { padding: 0 .45rem; color: var(--ua-spruce); font-size: .9rem; 
   *, *::before, *::after { transition-duration: .01ms !important; }
   .ua-submit:active, .ua-profile-back:active { transform: none; }
 }
+
+.ua-cv-upload-status { min-height: 1.4rem; margin: .6rem 0 0; line-height: 1.4; font-size: .82rem; }
+.ua-cv-upload-status[data-kind="success"] { color: var(--ua-spruce); }
+.ua-cv-upload-status[data-kind="error"] { color: var(--ua-alert); }
+.ua-cv-upload-status[data-kind="info"] { color: var(--ua-info); }
+.ua-cv-upload-status[hidden] { display: none; }

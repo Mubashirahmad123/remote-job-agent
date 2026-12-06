@@ -10,6 +10,9 @@
   var nextButton = form.querySelector('[data-profile-next]');
   var saveButton = form.querySelector('[data-profile-save]');
   var currentStep = 0;
+  var cvFileInput = form.querySelector('#cvFileInput');
+  var cvUploadStatus = document.getElementById('cvUploadStatus');
+  var uploadedCvId = null;
 
   function list(value) {
     return value.split(',').map(function (item) { return item.trim(); }).filter(Boolean);
@@ -18,6 +21,19 @@
   function csrf() {
     var match = document.cookie.match(/(?:^|; )rja_user_csrf=([^;]*)/);
     return match ? decodeURIComponent(match[1]) : '';
+  }
+  function show(message, kind) {
+    status.textContent = message;
+    status.dataset.kind = kind || 'error';
+  }
+  function showCvStatus(message, kind) {
+    cvUploadStatus.textContent = message;
+    cvUploadStatus.dataset.kind = kind || 'info';
+    cvUploadStatus.hidden = false;
+  }
+  function clearCvStatus() {
+    cvUploadStatus.textContent = '';
+    cvUploadStatus.hidden = true;
   }
   function show(message, kind) {
     status.textContent = message;
@@ -128,6 +144,37 @@
     }
   }
 
+  async function uploadCv(file) {
+    if (!file) return null;
+    clearCvStatus();
+    showCvStatus('Uploading CV...', 'info');
+    var formData = new FormData();
+    formData.append('file', file);
+    try {
+      var response = await fetch('/api/user/v1/cv/upload?filename=' + encodeURIComponent(file.name), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {'X-CSRF-Token': csrf()},
+        body: file
+      });
+      if (response.status === 401) {
+        window.location.replace('/user-login.html');
+        return null;
+      }
+      if (!response.ok) {
+        var body = {};
+        try { body = await response.json(); } catch (_) {}
+        throw new Error(body.detail || 'CV upload failed');
+      }
+      var data = await response.json();
+      showCvStatus('CV uploaded: ' + data.filename + ' (' + data.status + ')', 'success');
+      return data.id;
+    } catch (err) {
+      showCvStatus('CV upload failed: ' + err.message, 'error');
+      return null;
+    }
+  }
+
   form.addEventListener('submit', async function (event) {
     event.preventDefault();
     if (currentStep < steps.length - 1) {
@@ -144,8 +191,18 @@
       }
     }
     saveButton.disabled = true;
-    show('Saving your profile…', 'info');
+    show('Saving your profile...', 'info');
     try {
+      // Upload CV if selected
+      var cvFile = cvFileInput.files[0];
+      if (cvFile) {
+        var cvId = await uploadCv(cvFile);
+        if (!cvId) {
+          saveButton.disabled = false;
+          return;
+        }
+        uploadedCvId = cvId;
+      }
       var response = await fetch('/api/user/v1/profile', {
         method: 'PUT',
         credentials: 'same-origin',
@@ -181,6 +238,16 @@
   backButton.addEventListener('click', function () {
     if (currentStep > 0) showStep(currentStep - 1, true);
   });
+
+  // Handle CV file selection - upload immediately for feedback
+  if (cvFileInput) {
+    cvFileInput.addEventListener('change', async function () {
+      var file = cvFileInput.files[0];
+      if (file) {
+        await uploadCv(file);
+      }
+    });
+  }
 
   showStep(0, false);
   load();

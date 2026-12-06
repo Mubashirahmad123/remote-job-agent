@@ -60,6 +60,11 @@
               <input name="confirmedSkills" placeholder="e.g. SQL, lifecycle campaigns">
               <small>Only skills you confirm are used; CV content is not imported as policy.</small>
             </label>
+            <label class="ua-field"><span>Upload your CV (PDF or DOCX)</span>
+              <input type="file" name="cvFile" accept=".pdf,.docx" id="cvFileInput">
+              <small>Max 10 MB. Your CV is stored securely and used for matching. Tags are extracted from the filename.</small>
+              <div id="cvUploadStatus" class="ua-cv-upload-status" hidden></div>
+            </label>
           </fieldset>
           <fieldset class="ua-profile-step" data-profile-step="eligibility">
             <legend>Eligibility requirements</legend>

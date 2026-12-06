@@ -214,3 +214,30 @@ class GenerateMaterialRequest(BaseModel):
 
 class ProviderSecretRequest(BaseModel):
     secret: str = Field(min_length=8, max_length=1024)
+
+
+class CvUploadOut(BaseModel):
+    """POST /api/user/v1/cv/upload response — exactly what the server did with the file."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    filename: str
+    size_bytes: int
+    tags: list[str]
+    status: str  # "parsed" | "failed"
+    parse_error: str | None = None
+
+
+class UserCVOut(BaseModel):
+    """User CV metadata for listing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    filename: str
+    size_bytes: int
+    tags: list[str]
+    status: str
+    parse_error: str | None
+    created_at: str

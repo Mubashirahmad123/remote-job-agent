@@ -349,3 +349,32 @@ class MaterialRecord(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     match_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class UserCV(Base):
+    """User-uploaded CV metadata; file content stored in OCI Object Storage."""
+
+    __tablename__ = "user_cvs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('uploaded', 'parsed', 'failed')",
+            name="ck_user_cvs_status",
+        ),
+        UniqueConstraint("workspace_id", "id", name="uq_user_cvs_workspace_id"),
+        Index("ix_user_cvs_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    object_storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="uploaded")
+    tags_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)

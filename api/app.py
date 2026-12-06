@@ -90,6 +90,7 @@ from api.routers import (
     user_scrapes,
     user_settings,
 )
+from api.user_product import cv_router as user_cv
 
 FRONTEND_DIR = Path(__file__).resolve().parents[1] / "frontend"
 
@@ -343,6 +344,7 @@ _USER_PRODUCT_ROUTERS = (
     user_runs,
     user_scrapes,
     user_materials,
+    user_cv,
 )
 
 
