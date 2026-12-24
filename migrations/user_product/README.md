@@ -18,8 +18,8 @@ unpredictable, SHA-256-hashed opaque capability.
 The PostgreSQL integration test verifies row isolation for every tenant-owned
 table currently carrying an RLS policy: `profile_versions`,
 `workspace_integrations`, `lifecycle_email_outbox`, `job_observations`,
-`evaluation_runs`, `match_evidence`, `material_records`, and
-`workspace_scrape_runs`. The five job, run, match, and material tables use both
+`evaluation_runs`, `match_evidence`, `material_records`,
+`workspace_scrape_runs`, and `user_cvs`. The five job, run, match, and material tables use both
 `ENABLE` and `FORCE ROW LEVEL SECURITY`. The test uses a temporary runtime role
 that is neither a superuser, table owner, nor `BYPASSRLS` role; it exercises
 cross-workspace reads, writes, and missing transaction-local workspace context.

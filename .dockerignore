@@ -20,6 +20,7 @@ cv_embeddings.json
 cv_embeddings.pkl
 *.pkl
 data/*.db
+data/user_cvs/
 logs/
 scraped_jobs.json
 seen_jobs.json

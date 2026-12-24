@@ -47,7 +47,7 @@ it does not configure or change production services.
   section unavailable until its user-owned API and workflow exist.
 - Do not use owner CVs, credentials, Sheets, files, or personal-agent state as
   user-product fallbacks.
-- Production deployment, live email delivery, CV storage/parsing, and
+- Production deployment, live email delivery, CV Object Storage, structured CV parsing, and
   scheduled scraping remain deferred. The public-board adapters have not been
   verified against live provider responses.
 

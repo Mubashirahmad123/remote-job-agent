@@ -18,6 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from api.user_product.accounts import create_account_workspace
+from api.user_product.cv_files import CV_TYPES
 from api.user_product.database import UserDatabase
 from api.user_product.email_outbox import enqueue_lifecycle_email
 from api.user_product.integrations import WorkspaceIntegrationRepository
@@ -28,6 +29,7 @@ from api.user_product.models import (
     MatchEvidence,
     MaterialRecord,
     ProfileVersion,
+    UserCV,
     WorkspaceIntegration,
     WorkspaceScrapeRun,
 )
@@ -38,6 +40,18 @@ ADMIN_URL = os.getenv("USER_PRODUCT_TEST_ADMIN_URL")
 pytestmark = pytest.mark.skipif(
     not ADMIN_URL, reason="USER_PRODUCT_TEST_ADMIN_URL is not configured"
 )
+
+
+def _cv(workspace_id: str) -> UserCV:
+    return UserCV(
+        workspace_id=workspace_id,
+        filename="cv.pdf",
+        object_storage_key=f"{workspace_id}/{uuid.uuid4()}.pdf",
+        content_type=CV_TYPES[".docx"][1],
+        size_bytes=1,
+        status="parsed",
+        extracted_text="private CV text",
+    )
 
 
 def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
@@ -68,8 +82,12 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     "GRANT SELECT, INSERT, UPDATE, DELETE "
                     "ON profile_versions, workspace_integrations, lifecycle_email_outbox, "
                     "job_observations, evaluation_runs, match_evidence, material_records, "
-                    "workspace_scrape_runs TO "
+                    "workspace_scrape_runs, user_cvs TO "
                     + role_name
+                )
+                # Saving a profile version locks its workspace row (FOR UPDATE).
+                await connection.exec_driver_sql(
+                    f"GRANT SELECT, UPDATE ON workspaces TO {role_name}"
                 )
             role_created = True
 
@@ -137,6 +155,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 ).create_run(profile_version_id=profile_a.id, source_results=[])
                 scrape_a.status = "completed"
                 scrape_a.evaluation_run_id = run_a.id
+                session.add(_cv(workspace_a.id))
             async with runtime_database.transaction(workspace_b.id) as session:
                 await WorkspaceProfileRepository(session, workspace_b.id).create_version(
                     {"profession": "sales"}
@@ -174,6 +193,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 ).create_run(profile_version_id=profile_b.id, source_results=[])
                 scrape_b.status = "completed"
                 scrape_b.evaluation_run_id = run_b.id
+                session.add(_cv(workspace_b.id))
 
             async with runtime_database.transaction(workspace_a.id) as session:
                 profiles = list(await session.scalars(select(ProfileVersion)))
@@ -192,6 +212,8 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 assert [record.workspace_id for record in matches] == [workspace_a.id]
                 assert [record.workspace_id for record in materials] == [workspace_a.id]
                 assert [record.workspace_id for record in scrape_runs] == [workspace_a.id]
+                cvs = list(await session.scalars(select(UserCV)))
+                assert [record.workspace_id for record in cvs] == [workspace_a.id]
 
                 visible_profile = await session.scalar(
                     select(ProfileVersion).where(ProfileVersion.workspace_id == workspace_b.id)
@@ -268,7 +290,14 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     .values(error_code="tampered")
                 )
                 assert affected.rowcount == 0
+                affected = await session.execute(
+                    update(UserCV)
+                    .where(UserCV.workspace_id == workspace_b.id)
+                    .values(extracted_text="tampered")
+                )
+                assert affected.rowcount == 0
                 for model in (
+                    UserCV,
                     JobObservation,
                     EvaluationRun,
                     MatchEvidence,
@@ -401,6 +430,13 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     )
                     await session.flush()
 
+            # Another workspace's context, then no context at all.
+            for context_id in (workspace_b.id, None):
+                with pytest.raises(DBAPIError, match="row-level security"):
+                    async with runtime_database.transaction(context_id) as session:
+                        session.add(_cv(workspace_a.id))
+                        await session.flush()
+
             async with runtime_database.transaction() as session:
                 context = await session.scalar(
                     text("SELECT current_setting('app.workspace_id', true)")
@@ -414,6 +450,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 assert list(await session.scalars(select(MatchEvidence))) == []
                 assert list(await session.scalars(select(MaterialRecord))) == []
                 assert list(await session.scalars(select(WorkspaceScrapeRun))) == []
+                assert list(await session.scalars(select(UserCV))) == []
 
             with pytest.raises(DBAPIError):
                 async with runtime_database.transaction() as session:
@@ -536,7 +573,8 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                                   'evaluation_runs',
                                   'match_evidence',
                                   'material_records',
-                                  'workspace_scrape_runs'
+                                  'workspace_scrape_runs',
+                                  'user_cvs'
                               )
                             """
                         )
@@ -551,6 +589,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     "match_evidence",
                     "material_records",
                     "workspace_scrape_runs",
+                    "user_cvs",
                 }
                 assert all(row.relrowsecurity and row.relforcerowsecurity for row in policies)
                 assert all(row.table_owner != role_name for row in policies)
@@ -559,6 +598,29 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 await runtime_database.dispose()
             async with admin_engine.begin() as connection:
                 if workspace_a is not None or workspace_b is not None:
+                    # Snapshot triggers reject deletes and RESTRICT keys block the
+                    # workspace cascade, so clear the fixture rows child-first.
+                    snapshots = ("match_evidence", "job_observations", "profile_versions")
+                    for table in snapshots:
+                        await connection.exec_driver_sql(
+                            f"ALTER TABLE {table} DISABLE TRIGGER {table}_immutable"
+                        )
+                    for table in (
+                        "material_records",
+                        "match_evidence",
+                        "workspace_scrape_runs",
+                        "evaluation_runs",
+                        "job_observations",
+                        "profile_versions",
+                    ):
+                        await connection.execute(
+                            text(f"DELETE FROM {table} WHERE workspace_id = ANY(:ids)"),
+                            {"ids": [w.id for w in (workspace_a, workspace_b) if w]},
+                        )
+                    for table in snapshots:
+                        await connection.exec_driver_sql(
+                            f"ALTER TABLE {table} ENABLE TRIGGER {table}_immutable"
+                        )
                     await connection.execute(
                         text(
                             "DELETE FROM workspaces WHERE account_id IN "
