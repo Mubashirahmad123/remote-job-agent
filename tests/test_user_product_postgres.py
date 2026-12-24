@@ -117,7 +117,9 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
             finally:
                 await admin_database.dispose()
 
-            runtime_database = UserDatabase(str(runtime_url))
+            runtime_database = UserDatabase(
+                runtime_url.render_as_string(hide_password=False)
+            )
             async with runtime_database.transaction(workspace_a.id) as session:
                 await WorkspaceProfileRepository(session, workspace_a.id).create_version(
                     {"profession": "marketing"}
