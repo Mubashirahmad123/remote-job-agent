@@ -1,6 +1,8 @@
-# Future user product — deferred architecture and scope
+# User product — architecture, implementation, and scope
 
-Decision recorded: **2026-10-15**. Status: **deferred, no target date; planning only**.
+Decision recorded: **2026-10-15**. Status: **implementation in progress on
+`feat/users`; not deployed and not production-ready**. Production configuration
+and OCI service wiring remain unverified; configure deployment variables later.
 
 ## 1. Product boundary
 
@@ -9,13 +11,13 @@ intentional dev-role filters, personal CV configuration, Sheets workflow, and
 operator-supplied environment configuration. Do not merge CV upload or the
 profession-agnostic/user-isolation redesign into `main` as part of this plan.
 
-The intended future product branch is **`user`**, created from
-**`feat/matching-evidence`** when implementation is separately approved. That
-branch is the product baseline because it contains both the production legacy
-matcher and the shadow matcher, their comparison/evidence facilities, and the
-accepted shadow-profile wiring decision. It is not a branch created or switched
-to by this documentation change. No automatic merge back to `main` is planned;
-any reusable fixes would need separate review.
+The originally intended product branch was **`user`**, based on
+**`feat/matching-evidence`**, which contains the production legacy matcher and
+the shadow matcher, their comparison/evidence facilities, and the accepted
+shadow-profile wiring decision. Implementation currently continues on
+**`feat/users`**, based on that product baseline. This does not authorize a
+merge to `main` or a production deployment; any reusable fixes need separate
+review.
 
 CV upload is deferred together with this product, rather than delivered as an
 isolated Phase 2.1a feature in the personal agent. An upload endpoint alone could
@@ -26,8 +28,8 @@ on `main` stay unchanged.
 
 ## 2. Confirmed architecture decisions
 
-These decisions make the future product implementation-ready while preserving
-the current documentation-only status.
+These decisions guide the staged implementation without implying deployment
+readiness.
 
 ### Product, tenancy, and persistence
 
@@ -302,12 +304,148 @@ Object Storage, Vault, and Email Delivery are the v1 infrastructure target.
       scoped scrape, matching evidence, dashboard, and material review for two
       concurrent users, including mobile and keyboard recovery states.
 
-## 6. What happens now
+## 6. Current implementation boundary (feat/users)
 
-Documentation only. No upload endpoint, DB migration, credential collection,
-branch creation or generalized matching implementation is authorized by this
-plan. Continue personal-agent maintenance on `main`; keep the cache seam as an
-independent low-priority item, not a dependency for starting this future product.
+The first bounded profile/jobs/materials slice is implemented, but is
+deliberately not yet a deployable public product:
+
+- `api/user_product/` owns a PostgreSQL-only async persistence seam, ownership
+  root, profile-version RLS migration, opaque hashed sessions, and single-use
+  hashed verification tokens. It never falls back to the personal-agent SQLite
+  stores or owner environment credentials.
+- `/api/user/v1/auth/*` is a separate versioned contract for signup,
+  verification, login, current-session lookup and CSRF-protected logout. It
+  creates no browser JWT, access token, or refresh token. The session is an
+  opaque HttpOnly/SameSite cookie; the CSRF nonce is a distinct readable cookie
+  supplied in `X-CSRF-Token` for state-changing authenticated requests.
+- `frontend/user-signup.html` and `frontend/user-login.html` are separate from
+  the legacy operator login and only call this versioned user API. They have
+  mobile layout, keyboard-visible focus, in-context loading/error/success
+  states, and never store credentials or tokens in browser storage.
+- `GET`/`PUT /api/user/v1/profile` and `frontend/user-onboarding.html` now
+  persist complete, immutable workspace-scoped policy versions. The policy
+  stores user-confirmed profession, target roles, experience and skills,
+  explicit work-rights/remote/relocation/sponsorship requirements, and separate
+  role, employer, industry, timezone, learnable-gap, constraint, and avoided
+  stack preferences. The UI loads old versions and reports loading, save, and
+  error states honestly. It never infers policy from CV facts.
+- The profile editor is a three-step form for role and experience, eligibility,
+  and preferences. Each step validates before continuing; users can return to
+  prior steps without losing entries, and the final save still creates one
+  immutable profile version. The UI makes clear that saving does not rematch
+  jobs and that existing results retain their original profile-version context.
+- Signup and password-reset requests enqueue lifecycle emails in PostgreSQL
+  transactionally. The outbox contains no raw lifecycle token; a delivery
+  attempt creates a single-use token in memory and stores only its hash.
+  Delivery uses short leases, bounded exponential retry, and safe error codes.
+  An OCI SDK sender and bounded per-workspace worker are implemented. Their
+  credentials and scheduler wiring remain deployment work; auth endpoints fail
+  closed with `503` until a sender is configured.
+- The legacy hard-code audit identified developer-only title/technology filters,
+  and a global country allowlist in `agents/scrapper.py`. They remain isolated
+  to the personal agent. `api/user_product/eligibility.py` returns `pass`,
+  `fail`, or `unknown` from explicit work-rights evidence; seniority and other
+  preferences contribute separate fit evidence rather than silently rejecting
+  a job.
+- Authenticated `/api/user/v1/jobs` stores workspace-owned posting observations.
+  `/api/user/v1/runs/evaluate` evaluates only the caller's stored jobs against
+  the current profile, persists truthful run states and match evidence, and
+  records both profile-version and job-observation provenance.
+- `frontend/user-dashboard.html` is the first user dashboard slice. It supports
+  manual job entry with optional verified facts, saved-job review, explicit
+  evaluation, prior-run selection, and evidence inspection using only
+  `/api/user/v1/*` endpoints. The Scrape Monitor slice adds an authenticated
+  manual run, live terminal-style events, board status, progress, selectable
+  run history, polling, and automatic evaluation evidence for new jobs. These
+  use only workspace APIs and persistence. The other requested dashboard
+  sections remain unavailable until their own user-scoped workflows exist.
+- `/api/user/v1/materials` provides workspace-scoped reviewable material
+  records. Generation uses an injectable adapter; without one, the route
+  responds unavailable and never falls back to personal-agent credentials,
+  files, or pipeline state.
+- `GET`/`PUT /api/user/v1/settings/integrations` and
+  `frontend/user-settings.html` expose a write-only provider-key workflow.
+  PostgreSQL stores only a workspace-scoped OCI Vault reference and safe
+  configuration metadata; the Vault adapter code exists in
+  `api/user_product/oci_vault.py`, but **configuration and production wiring
+  are unverified** — real deployment fails closed with `503` until OCI env
+  vars (OCI_TENANCY_OCID, OCI_USER_OCID, OCI_KEY_FINGERPRINT, OCI_PRIVATE_KEY,
+  OCI_VAULT_ID) are set at deployment time.
+- `GET`/`DELETE /api/user/v1/settings/sessions` lets a user inspect and revoke
+  only their own opaque sessions. The API exposes a generated session handle
+  and timestamps, never a raw cookie or its persisted hash.
+- The user dashboard is intended to provide workspace-owned counterparts to
+  the personal dashboard's Command Deck, Scrape Monitor, Curated Jobs,
+  CV & Resume Studio, Auto-Apply, and Pipeline Tracker. These are separate
+  user-product workflows, not permission to reuse legacy endpoints or owner
+  data. Implement each section incrementally and keep it unavailable until its
+  user-scoped API and workflow are ready.
+- The user dashboard shell now has a persisted collapsible desktop rail,
+  mobile navigation drawer, and matching section names. Command Deck summarizes
+  only workspace profile/job/evaluation data; Curated Jobs provides manual
+  posting and evidence-backed evaluation. Scrape Monitor starts a manual run
+  against RemoteOK, Remotive, Arbeitnow, Himalayas, Jobicy, The Muse,
+  Working Nomads, and We Work Remotely's programming and DevOps RSS feeds
+  through independent adapters; it saves matching postings, structured
+  terminal events, and per-source run results to the authenticated workspace
+  and evaluates newly saved jobs against the exact saved profile version. It
+  does not use the personal scraper, schedule runs, or send profile eligibility,
+  preferences, or skills to providers. Remotive and Jobicy receive at most
+  three saved target-role strings as public search terms; The Muse receives
+  only the verified software/IT category and reports unsupported professions
+  as a source failure. Credentialed Adzuna, the personal scraper's HTML/browser
+  boards, and its optional JobSpy/Crawl4AI passes are not yet included; board
+  parity is being built in stages. The run currently executes
+  as an in-process FastAPI background task; a process restart can interrupt it,
+  so this is not a durable production worker. Live provider responses and
+  production network behavior remain unverified. CV & Resume Studio,
+  Auto-Apply Cockpit, and Pipeline Tracker remain unavailable pending their
+  workspace-owned storage, APIs, worker boundaries, and safety behavior.
+  Owner CV, apply, and tracker routes are never substitutes for those product
+  APIs.
+- User dashboard and account pages offer a persistent light/dark theme
+  preference, defaulting to the existing light palette. The setting is stored
+  only in browser local storage and does not change workspace data or API
+  behavior.
+- Password-reset request/confirmation endpoints now use an expiring, single-use
+  hashed reset token, rotate the Argon2id password, and revoke every old
+  session. A durable PostgreSQL outbox now queues emails for delivery; the OCI
+  Email Delivery adapter in `api/user_product/oci_email.py` uses the official
+  OCI SDK and signed Email Delivery API. `deliver_outbox_worker.py` runs a
+  bounded, single-workspace batch without bypassing RLS. **Configuration and
+  production wiring are unverified** — deployment must later supply
+  OCI_TENANCY_OCID, OCI_USER_OCID, OCI_KEY_FINGERPRINT, OCI_PRIVATE_KEY (or
+  OCI_PRIVATE_KEY_PATH), OCI_REGION, OCI_COMPARTMENT_OCID, OCI_EMAIL_SENDER,
+  USER_PRODUCT_PUBLIC_URL, and USER_DATABASE_URL. Delivery is confirmed by an
+  outbox item changing to `sent`.
+- `tests/test_user_product_postgres.py` runs against a migrated PostgreSQL
+  database with a temporary non-owner, non-superuser runtime role. It verifies
+  cross-workspace reads, writes, updates and deletes are blocked for profile,
+  integration, email-outbox, job, run, match, and material rows; missing
+  workspace context fails closed for the scrape-run table too; and
+  transaction-local workspace context does not survive connection reuse. CI
+  migrates a disposable PostgreSQL service and runs these RLS tests. **Local
+  PostgreSQL validation requires
+  `USER_PRODUCT_TEST_ADMIN_URL` env var to be set** — without it, the test is
+  skipped (as observed in current session). Local validation remains an
+  environment configuration gap.
+
+- `/api/user/v1/cv` uploads, lists and deletes workspace-owned PDF/DOCX CVs.
+  Text is extracted locally, with no LLM call and no shared parser cache. A file
+  is kept only if text can be read from it. `user_cvs` (migration `0007`) holds
+  metadata and extracted text under forced RLS. Files are stored on local disk
+  under `USER_CV_DIR`, separate from the personal agent's `CV_DIR`; Object
+  Storage is not implemented. Uploaded CVs are not yet parsed into a profile or
+  used for matching, there is no active-CV selection, and uploads have no
+  rate limit or per-workspace storage quota.
+
+Still intentionally absent: scheduled/durable workspace scraping, external
+material providers, structured CV parsing, Object Storage, and scheduled workspace
+discovery/dispatch for background delivery. The password-reset API exists, but
+cannot be used until email delivery is configured. CV, auto-apply, and tracker
+UI/workflows remain separate future steps. None of the legacy personal-agent
+pipeline has been made multi-tenant or authorized for public users by this
+foundation.
 
 Related: `PM.md` §2.1 and §5 (Scenario A vs Scenario B), `ARCHITECTURE.md` §4b,
 `BACKEND.md`, `FRONTEND.md`, and `PRODUCTION.md` §9.

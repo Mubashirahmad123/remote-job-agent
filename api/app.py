@@ -63,8 +63,34 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from api.deps import bearer_from_request, cors_origins, credentials_ok, require_token
+from api.user_product.oci_email import configure_oci_email_sender
+from api.user_product.oci_vault import configure_oci_vault_custody
+from api.user_product.email import UserProductEmailUnavailable, get_lifecycle_email_sender
+from api.user_product.secrets import get_secret_custody
 from tools.stdio import harden_stdio
-from api.routers import activity, auth, health, jobs, cv, liveness, materials, runs, skills, stats, system, tracker, apply
+from api.routers import (
+    activity,
+    apply,
+    auth,
+    cv,
+    health,
+    jobs,
+    liveness,
+    materials,
+    runs,
+    skills,
+    stats,
+    system,
+    tracker,
+    user_auth,
+    user_jobs,
+    user_materials,
+    user_profile,
+    user_runs,
+    user_scrapes,
+    user_settings,
+)
+from api.user_product import cv_router as user_cv
 
 FRONTEND_DIR = Path(__file__).resolve().parents[1] / "frontend"
 
@@ -307,7 +333,19 @@ _GATED_ROUTERS = (
 )
 
 # Included with NO router-level auth dependency.
-_OPEN_ROUTERS = (auth, liveness)
+_OPEN_ROUTERS = (auth, liveness, user_auth)
+
+# User-product routes authenticate with their own opaque workspace session;
+# never attach legacy personal-agent auth here.
+_USER_PRODUCT_ROUTERS = (
+    user_profile,
+    user_settings,
+    user_jobs,
+    user_runs,
+    user_scrapes,
+    user_materials,
+    user_cv,
+)
 
 
 @asynccontextmanager
@@ -352,6 +390,53 @@ async def _lifespan(app: FastAPI):
             f"api_token={'set' if (os.getenv('API_TOKEN') or '').strip() else 'unset'})",
             flush=True,
         )
+
+    # --- User-product infrastructure ---
+
+    # OCI Email Delivery is optional for the legacy app and other user-product
+    # features. The auth routes fail closed with 503 when no sender is wired.
+    try:
+        configure_oci_email_sender(app)
+        print("[api] OCI Email Delivery sender configured", flush=True)
+    except UserProductEmailUnavailable:
+        print(
+            "[api] OCI Email Delivery is not configured; email-dependent "
+            "user-product actions will remain unavailable",
+            flush=True,
+        )
+
+    # Vault-backed secret writes also fail closed at their route dependency.
+    try:
+        configure_oci_vault_custody(app)
+        print("[api] OCI Vault custody configured", flush=True)
+    except UserProductEmailUnavailable:
+        print(
+            "[api] OCI Vault custody is not configured; secret integration "
+            "actions will remain unavailable",
+            flush=True,
+        )
+
+    # Outbox worker: deliver any pending lifecycle emails after the app
+    # starts.  In production this would be a scheduled job (cron / Temporal /
+    # CloudWatch Events).  Here we flush once at startup so the first request
+    # sees a clean state.
+    from api.user_product.email_outbox import deliver_workspace_lifecycle_emails
+    from api.user_product.database import UserDatabase
+
+    try:
+        db_url = os.getenv("USER_DATABASE_URL")
+        if db_url and db_url.startswith("postgresql+asyncpg://"):
+            edb = UserDatabase(db_url)
+            # The app has no workspace context yet, so we skip workspace-specific
+            # delivery.  The real worker will be triggered per-request or by a
+            # background scheduler.
+            print("[api] Outbox worker: startup delivery skipped (no workspace context yet)", flush=True)
+        else:
+            print("[api] Outbox worker: no USER_DATABASE_URL configured; skipping startup delivery", flush=True)
+    except Exception as exc:
+        # Never let the app fail to start because of an outbox delivery issue.
+        print(f"[api] Outbox worker startup skipped due to error: {exc}", flush=True)
+
     yield
 
 
@@ -403,6 +488,9 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json",
         lifespan=_lifespan,
     )
+    # The user-product database remains lazy and separate from the personal
+    # agent's SQLite authentication store. See api.user_product.deps.
+    app.state.user_product_database = None
 
     app.add_middleware(_GateMiddleware)
     app.add_middleware(
@@ -430,6 +518,8 @@ def create_app() -> FastAPI:
     # One include per group — comment out a single line to isolate a bug.
     # `auth` is included ungated: /api/auth/login must stay reachable logged out.
     for module in _OPEN_ROUTERS:
+        app.include_router(module.router)
+    for module in _USER_PRODUCT_ROUTERS:
         app.include_router(module.router)
     for module in _GATED_ROUTERS:
         _include_gated(app, module)

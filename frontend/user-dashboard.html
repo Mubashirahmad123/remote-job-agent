@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#eef3ef">
+  <title>Your workspace · Job Agent</title>
+  <script src="js/user-theme.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/user-auth.css">
+  <link rel="stylesheet" href="css/user-dashboard.css">
+  <link rel="stylesheet" href="css/user-scrape-monitor.css?v=20261110">
+</head>
+<body class="ud-page">
+  <div class="ud-shell">
+    <aside class="ud-sidebar" id="userSidebar">
+      <div class="ud-brand" id="userSidebarBrand" role="button" tabindex="0"
+           aria-controls="userSidebar" aria-expanded="true"
+           aria-label="Collapse sidebar" title="Collapse sidebar">
+        <span class="ud-brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 16 16" focusable="false"><path d="M3 13 13 3M5 3h8v8"></path></svg>
+        </span>
+        <span class="ud-brand-meta"><strong>Job Agent</strong><small>Your workspace</small></span>
+        <svg class="ud-collapse-hint" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>
+      </div>
+      <nav class="ud-nav" id="userSidebarNav" aria-label="Workspace">
+        <p class="ud-nav-heading">Your workspace</p>
+        <button class="ud-nav-link" type="button" data-user-view="command-deck" aria-current="page" aria-label="Command Deck" title="Command Deck">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+          <span class="ud-nav-label">Command Deck</span>
+        </button>
+        <button class="ud-nav-link" type="button" data-user-view="curated-jobs" aria-label="Curated Jobs" title="Curated Jobs">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13.3a23.9 23.9 0 0 1-9 1.7 23.9 23.9 0 0 1-9-1.7M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2m4 6h.01M5 20h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2z"></path></svg>
+          <span class="ud-nav-label">Curated Jobs</span><span class="ud-nav-count" id="jobsNavCount">—</span>
+        </button>
+        <button class="ud-nav-link" type="button" data-user-view="scrape-monitor" aria-label="Scrape Monitor" title="Scrape Monitor">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6 4 4 6-7M4 21h16"></path></svg>
+          <span class="ud-nav-label">Scrape Monitor</span>
+        </button>
+        <button class="ud-nav-link ud-nav-disabled" type="button" disabled title="User-owned CV storage and studio workflows are not available yet" aria-label="CV &amp; Resume Studio, not ready">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6M8 13h8m-8 4h8"></path></svg>
+          <span class="ud-nav-label">CV &amp; Resume Studio</span><small>Not ready</small>
+        </button>
+        <button class="ud-nav-link ud-nav-disabled" type="button" disabled title="Workspace-scoped application workflows are not available yet" aria-label="Auto-Apply Cockpit, not ready">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+          <span class="ud-nav-label">Auto-Apply Cockpit</span><small>Not ready</small>
+        </button>
+        <button class="ud-nav-link ud-nav-disabled" type="button" disabled title="A workspace-scoped application tracker is not available yet" aria-label="Pipeline Tracker, not ready">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 11 3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+          <span class="ud-nav-label">Pipeline Tracker</span><small>Not ready</small>
+        </button>
+        <p class="ud-nav-heading ud-nav-account-heading">Account</p>
+        <a class="ud-nav-link" href="user-onboarding.html" title="Search profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg><span class="ud-nav-label">Search profile</span></a>
+        <a class="ud-nav-link" href="user-settings.html" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1 0 2Z"></path></svg><span class="ud-nav-label">Settings</span></a>
+      </nav>
+      <p class="ud-sidebar-note">Your jobs and evaluation evidence belong to your workspace.</p>
+    </aside>
+    <div class="ud-scrim" id="userSidebarScrim" aria-hidden="true"></div>
+
+    <main class="ud-main">
+      <header class="ud-topbar">
+        <button id="userMobileNav" class="ud-mobile-nav" type="button" aria-controls="userSidebar" aria-expanded="false" aria-label="Open navigation menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"></path></svg>
+        </button>
+        <span id="userViewTitle">Command Deck</span>
+        <a class="ud-topbar-profile" href="user-onboarding.html">Search profile</a>
+        <button class="ua-theme-toggle" type="button" data-user-theme-toggle aria-label="Use dark mode" aria-pressed="false" title="Use dark mode">
+          <svg data-theme-icon="dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.5A8.5 8.5 0 0 1 8.5 3.8 8.5 8.5 0 1 0 20.2 15.5Z"></path></svg>
+          <svg data-theme-icon="light" viewBox="0 0 24 24" aria-hidden="true" hidden><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"></path></svg>
+          <span data-user-theme-label>Use dark mode</span>
+        </button>
+      </header>
+      <section class="ud-view" id="command-deck" aria-labelledby="commandDeckTitle">
+      <header class="ud-page-header">
+        <div>
+          <p class="ud-breadcrumb">Your workspace</p>
+          <h1 id="commandDeckTitle">Command Deck</h1>
+          <p class="ud-lede">Your search at a glance. Add postings you find, then review what your profile says about them.</p>
+        </div>
+        <button class="ud-primary" type="button" data-open-user-view="curated-jobs">Open curated jobs</button>
+      </header>
+
+      <section class="ud-profile-state" aria-labelledby="profileStateTitle">
+        <span class="ud-state-mark" aria-hidden="true"></span>
+        <div>
+          <h2 id="profileStateTitle">Search profile</h2>
+          <p id="profileState" role="status" aria-live="polite">Checking your profile…</p>
+        </div>
+      </section>
+
+      <section class="ud-section" aria-labelledby="workspaceSummaryTitle">
+        <div class="ud-section-heading">
+          <div>
+            <h2 id="workspaceSummaryTitle">Search activity</h2>
+            <p>Counts reflect records in your workspace only.</p>
+          </div>
+        </div>
+        <div class="ud-summary-grid">
+          <article class="ud-summary">
+            <span>Saved jobs</span><strong id="summaryJobs">—</strong>
+            <button type="button" data-open-user-view="curated-jobs">Review jobs</button>
+          </article>
+          <article class="ud-summary">
+            <span>Evaluations</span><strong id="summaryRuns">—</strong>
+            <p id="summaryLatestRun">Loading your latest evaluation…</p>
+          </article>
+          <article class="ud-summary ud-summary-wide">
+            <span>Next steps</span>
+            <p id="summaryNextStep">Checking your profile and saved jobs…</p>
+            <div class="ud-capability-list">
+              <span data-capability="scraping">Scrape Monitor <small>Manual runs</small></span>
+              <span data-capability="cv">CV &amp; Resume Studio <small>Unavailable</small></span>
+              <span data-capability="apply">Auto-Apply Cockpit <small>Unavailable</small></span>
+              <span data-capability="tracker">Pipeline Tracker <small>Unavailable</small></span>
+            </div>
+          </article>
+        </div>
+      </section>
+      </section>
+
+      <section class="ud-view" id="curated-jobs" aria-labelledby="jobsPageTitle" hidden>
+      <header class="ud-page-header">
+        <div>
+          <p class="ud-breadcrumb">Your workspace / Curated Jobs</p>
+          <h1 id="jobsPageTitle">Curated Jobs</h1>
+          <p class="ud-lede">Keep postings you find, then evaluate them against your confirmed search profile.</p>
+        </div>
+        <a class="ud-profile-link" href="user-onboarding.html">Edit search profile</a>
+      </header>
+      <section class="ud-profile-state" aria-labelledby="jobsProfileStateTitle">
+        <span class="ud-state-mark" aria-hidden="true"></span>
+        <div>
+          <h2 id="jobsProfileStateTitle">Search profile</h2>
+          <p id="jobsProfileState" role="status" aria-live="polite">Checking your profile…</p>
+        </div>
+      </section>
+
+      <section id="saved-jobs" class="ud-section" aria-labelledby="jobsTitle">
+        <div class="ud-section-heading">
+          <div>
+            <h2 id="jobsTitle">Saved jobs ledger</h2>
+            <p>Only postings you add to this workspace appear here.</p>
+          </div>
+          <button id="evaluateJobs" class="ud-primary" type="button" disabled>Evaluate saved jobs</button>
+        </div>
+
+        <details class="ud-add-panel" id="addJobPanel">
+          <summary>Add a job posting</summary>
+          <form id="jobForm" class="ud-job-form">
+            <div class="ud-form-grid">
+              <label class="ua-field"><span>Job title</span><input name="title" maxlength="300" required></label>
+              <label class="ua-field"><span>Company</span><input name="company" maxlength="200" required></label>
+              <label class="ua-field ud-form-wide"><span>Job link <small>(optional)</small></span><input name="url" type="url" maxlength="2048" placeholder="https://"></label>
+              <label class="ua-field ud-form-wide"><span>Posting description <small>(optional)</small></span><textarea name="description" maxlength="30000" rows="5"></textarea></label>
+            </div>
+            <details class="ud-facts-panel">
+              <summary>Add facts you have verified</summary>
+              <p>Unknown facts stay unknown. Add only details stated by the posting.</p>
+              <div class="ud-form-grid">
+                <label class="ua-field"><span>Is this role remote?</span>
+                  <select name="isRemote"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select>
+                </label>
+                <label class="ua-field"><span>Work country</span><input name="workCountry" maxlength="100"></label>
+                <label class="ua-field"><span>Remote-work countries</span><input name="remoteCountries" placeholder="Comma-separated"></label>
+                <label class="ua-field"><span>Sponsorship available?</span>
+                  <select name="sponsorshipAvailable"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select>
+                </label>
+                <label class="ua-field"><span>Seniority</span><input name="seniority" maxlength="40"></label>
+                <label class="ua-field"><span>Skills in the posting</span><input name="skills" placeholder="Comma-separated"></label>
+                <label class="ua-field"><span>Industry</span><input name="industry" maxlength="100"></label>
+                <label class="ua-field"><span>Timezone</span><input name="timezone" maxlength="100"></label>
+              </div>
+            </details>
+            <p id="jobFormStatus" class="ud-status" role="status" aria-live="polite"></p>
+            <button class="ud-primary" type="submit">Save job</button>
+          </form>
+        </details>
+
+        <p id="jobsStatus" class="ud-status" role="status" aria-live="polite">Loading saved jobs…</p>
+        <div id="jobsList" class="ud-jobs-list" aria-live="polite"></div>
+      </section>
+
+      <section class="ud-section ud-results" aria-labelledby="resultsTitle">
+        <div class="ud-section-heading">
+          <div>
+            <h2 id="resultsTitle">Evaluation evidence</h2>
+            <p>Each result keeps the profile version used for that evaluation.</p>
+          </div>
+          <label class="ud-run-picker"><span>Evaluation run</span><select id="runPicker" disabled><option value="">No evaluations yet</option></select></label>
+        </div>
+        <p id="runsStatus" class="ud-status" role="status" aria-live="polite">Loading evaluations…</p>
+        <div id="matchesList" class="ud-matches-list"></div>
+      </section>
+      </section>
+
+      <section class="ud-view" id="scrape-monitor" aria-labelledby="scrapePageTitle" hidden>
+      <header class="ud-page-header">
+        <div>
+          <p class="ud-breadcrumb">Your workspace / Scrape Monitor</p>
+          <h1 id="scrapePageTitle">Scrape Monitor</h1>
+          <p class="ud-lede">Watch your search move across public job boards. Results and run history stay in your workspace.</p>
+        </div>
+        <button id="startScrape" class="ud-primary" type="button" disabled>Start scrape</button>
+      </header>
+
+      <section class="ud-profile-state" id="scrapeProfilePanel" aria-labelledby="scrapeProfileTitle">
+        <span class="ud-state-mark" aria-hidden="true"></span>
+        <div>
+          <h2 id="scrapeProfileTitle">Search profile</h2>
+          <p id="scrapeProfileState" role="status" aria-live="polite">Checking your profile…</p>
+        </div>
+      </section>
+
+      <section class="ud-scrape-monitor" aria-label="Scrape run monitor">
+        <div class="ud-scrape-run-head">
+          <div>
+            <h2>Live run</h2>
+            <p id="scrapeRunMeta">Waiting for a scrape</p>
+          </div>
+          <span id="scrapeMonitorStatus" class="ud-scrape-status" data-status="idle">Ready</span>
+        </div>
+        <div class="ud-scrape-progress" role="progressbar" aria-label="Scrape progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span id="scrapeMonitorProgress"></span>
+        </div>
+        <div id="scrapeMonitorSummary" class="ud-scrape-stats" aria-label="Run summary"></div>
+        <div class="ud-scrape-grid">
+          <section class="ud-scrape-panel" aria-labelledby="scrapeTerminalTitle">
+            <h3 id="scrapeTerminalTitle">Scraper activity</h3>
+            <div id="scrapeMonitorEvents" class="ud-scrape-terminal" role="log" aria-live="polite" aria-relevant="additions text"></div>
+          </section>
+          <section class="ud-scrape-panel" aria-labelledby="scrapeBoardsTitle">
+            <h3 id="scrapeBoardsTitle">Board status</h3>
+            <div id="scrapeMonitorBoards" class="ud-scrape-board-list"></div>
+          </section>
+        </div>
+        <section class="ud-scrape-panel ud-scrape-history-panel" aria-labelledby="scrapeHistoryTitle">
+          <div class="ud-scrape-panel-heading">
+            <h3 id="scrapeHistoryTitle">Recent runs</h3>
+            <span>Choose a run to inspect its log</span>
+          </div>
+          <p id="scrapeStatus" class="ud-status" role="status" aria-live="polite">Loading scrape history…</p>
+          <div id="scrapeHistory" class="ud-scrape-history" aria-live="polite"></div>
+        </section>
+        <details class="ud-scrape-note">
+          <summary>Sources and run details</summary>
+          <p>Searches RemoteOK and Remotive. Remotive receives up to three target-role terms; your other profile details stay in this workspace. Runs start only when you choose to start one.</p>
+          <p>Runs currently execute in this API process. A server restart can interrupt an active run; scheduled and durable background execution are not enabled.</p>
+        </details>
+      </section>
+      </section>
+    </main>
+  </div>
+  <script src="js/user-dashboard.js?v=20261110"></script>
+</body>
+</html>

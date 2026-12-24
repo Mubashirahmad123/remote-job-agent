@@ -1,0 +1,113 @@
+{
+  "title": "Choose the jobs dashboard layout",
+  "question": "Which layout makes it easiest to add a saved job, evaluate it against your profile, and inspect why it passed, failed, or needs review? All options keep the established Job Agent visual system. The guide map, vertical feed, and timetable remain in the re-roll pool.",
+  "options": [
+    {
+      "id": "jobs-ledger",
+      "kind": "assigned",
+      "label": "Saved jobs ledger",
+      "kicker": "THE ROLL",
+      "lineage": "A ranked job list with stable columns and evidence in each row",
+      "thesis": "Every saved posting stays easy to scan, compare, and evaluate.",
+      "palette": ["#0f1320", "#161b2b", "#6f5df2", "#4fd1a5", "#e8b45c"],
+      "materials": ["tinted work surfaces", "ruled rows", "tabular figures"],
+      "viewport": "Jobs lead the page; add and evaluate actions sit above the list, with eligibility and fit evidence on each result row.",
+      "risk": "Dense rows need careful reduction on narrow screens.",
+      "html": ".impeccable/mocks/decision/jobs-ledger.html",
+      "htmlFrame": "1440x900"
+    },
+    {
+      "id": "eligibility-lanes",
+      "kind": "dealt",
+      "label": "Eligibility lanes",
+      "lineage": "Saved jobs grouped by explicit pass, fail, and review outcomes",
+      "thesis": "The next review decision is visible before a job is opened.",
+      "palette": ["#0f1320", "#161b2b", "#6f5df2", "#4fd1a5", "#e8b45c"],
+      "materials": ["tinted work surfaces", "grouped rows", "semantic status marks"],
+      "viewport": "Three labeled groups show pass, fail, and unknown eligibility; a job's fit score remains separate from its eligibility.",
+      "risk": "Three groups can fragment the list when there are few saved jobs.",
+      "html": ".impeccable/mocks/decision/eligibility-lanes.html",
+      "htmlFrame": "1440x900"
+    },
+    {
+      "id": "job-inspector",
+      "kind": "dealt",
+      "label": "Job inspector",
+      "lineage": "A compact list beside the selected posting and its evidence",
+      "thesis": "Inspect the posting and its evaluation without losing the list.",
+      "palette": ["#0f1320", "#161b2b", "#6f5df2", "#4fd1a5", "#e8b45c"],
+      "materials": ["tinted work surfaces", "ruled list", "evidence panel"],
+      "viewport": "A saved-job list stays on the left while the selected posting, profile version, eligibility reasons, and fit evidence fill the right pane.",
+      "risk": "The side-by-side reading area must collapse cleanly on phones.",
+      "html": ".impeccable/mocks/decision/job-inspector.html",
+      "htmlFrame": "1440x900"
+    },
+    {
+      "id": "split-flap-board",
+      "kind": "challenger",
+      "catalogId": "signals-instruments-split-flap-concourse",
+      "label": "Status board",
+      "verdict": "competitive",
+      "lineage": "A fixed-column board with clear state changes",
+      "thesis": "A posting's eligibility state is easy to spot in a stable row.",
+      "palette": ["#0f1320", "#161b2b", "#6f5df2", "#4fd1a5", "#e8b45c"],
+      "materials": ["ruled rows", "fixed columns", "semantic state marks"],
+      "viewport": "A conventional jobs table keeps its columns fixed; evaluation results are highlighted in place without implying live updates.",
+      "case": "Strong scanability and state clarity; weaker user identification than a familiar saved-jobs list.",
+      "risk": "The board metaphor must not imply a real-time feed.",
+      "html": ".impeccable/mocks/decision/split-flap-board.html",
+      "htmlFrame": "1440x900"
+    },
+    {
+      "id": "manual-tabs",
+      "kind": "challenger",
+      "catalogId": "rw-manual-acetate-tab-board",
+      "label": "Section tabs",
+      "verdict": "declined",
+      "lineage": "A stepped section rail for jobs, profile, and settings",
+      "thesis": "Familiar section navigation keeps workspace areas easy to find.",
+      "palette": ["#0f1320", "#161b2b", "#6f5df2", "#4fd1a5", "#e8b45c"],
+      "materials": ["section rail", "clear hierarchy", "ruled content"],
+      "viewport": "Standard navigation labels jobs, profile, and settings; the jobs list stays the primary work area.",
+      "case": "The tab idea is familiar, but the manual's layered artifact language does not improve the job task.",
+      "kept": "Keep clear, persistent section navigation.",
+      "risk": "The reference-manual metaphor distracts from evaluating job evidence.",
+      "html": ".impeccable/mocks/decision/manual-tabs.html",
+      "htmlFrame": "1440x900"
+    },
+    {
+      "id": "gate-board",
+      "kind": "challenger",
+      "catalogId": "vernacular-ephemera-boarding-pass-and-gate-board",
+      "label": "Evaluation board",
+      "verdict": "competitive",
+      "lineage": "A structured board that holds changed row states in place",
+      "thesis": "New evaluation results stay visible until the user has reviewed them.",
+      "palette": ["#0f1320", "#161b2b", "#6f5df2", "#4fd1a5", "#e8b45c"],
+      "materials": ["fixed columns", "tabular figures", "persistent state marks"],
+      "viewport": "The saved-job list remains stable while a completed run updates each row with its eligibility and fit evidence.",
+      "case": "Good for versioned evaluation states; less direct than a standard job list for first-time users.",
+      "risk": "Do not imply time-critical live departures or automatic reranking.",
+      "html": ".impeccable/mocks/decision/gate-board.html",
+      "htmlFrame": "1440x900"
+    }
+  ],
+  "reroll": {
+    "registers": ["safer", "bolder"]
+  },
+  "buildPath": {
+    "value": "code",
+    "toggle": false
+  },
+  "canon": true,
+  "canonCard": {
+    "kind": "canon",
+    "label": "The category standard",
+    "thesis": "A clean job dashboard with a searchable table and clear run results.",
+    "palette": ["#0f1320", "#161b2b", "#6f5df2"],
+    "materials": ["standard navigation", "filters", "job table"],
+    "viewport": "A familiar jobs list leads, with search, filters, add-job, and evaluate controls.",
+    "risk": "Familiar and effective, but the distinction between eligibility and fit can disappear without deliberate hierarchy."
+  },
+  "steer": true
+}

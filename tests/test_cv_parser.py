@@ -227,7 +227,7 @@ class TestCuratorHardStopsOnFailedParse:
     behavioural import-time tests here would drag in the whole pipeline."""
 
     def test_curator_re_raises_cv_parse_error(self):
-        src = (REPO_ROOT / "agents" / "curator.py").read_text(encoding="utf-8")
+        src = (REPO_ROOT / "packages/core/src/remote_job_core/pipeline/curator.py").read_text(encoding="utf-8")
         assert "except CVParseError:" in src, (
             "agents/curator.py must re-raise CVParseError at startup: a "
             "configured CV that fails to parse is a hard stop, not a "

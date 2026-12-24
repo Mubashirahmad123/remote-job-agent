@@ -39,7 +39,7 @@ AUDIT_SCRIPT = os.path.join(REPO, "deploy", "dependency_audit.py")
 
 # name -> specifier, for every real requirement line.
 REQUIREMENT_LINE = re.compile(
-    r"^\s*(?P<name>[A-Za-z0-9_.\-+]+)\s*(?P<spec>[^#;]*?)\s*(?:#.*)?$"
+    r"^\s*(?P<name>[A-Za-z0-9_.\-+]+)\s*(?P<spec>[^#;]*?)\s*(?:;[^#]*)?(?:#.*)?$"
 )
 # The lock pins exactly: `name==version`, possibly followed by markers.
 LOCK_LINE = re.compile(r"^(?P<name>[A-Za-z0-9_.\-+]+)==(?P<version>[^\s;#]+)")

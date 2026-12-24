@@ -31,6 +31,8 @@ def pytest_configure(config):
 def _clear_api_tokens(monkeypatch):
     monkeypatch.delenv("API_TOKEN", raising=False)
     monkeypatch.delenv("APPLY_API_TOKEN", raising=False)
+    # A developer's .env may point this at a real user-product database.
+    monkeypatch.delenv("USER_DATABASE_URL", raising=False)
 
 
 @pytest.fixture(autouse=True)

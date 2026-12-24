@@ -15,7 +15,7 @@ from google.oauth2.service_account import Credentials
 import traceback
 from datetime import datetime
 from dotenv import load_dotenv
-from tools.deduplicator import add_job_fingerprint, job_fingerprint, normalize_url
+from remote_job_core.pipeline.deduplicator import add_job_fingerprint, job_fingerprint, normalize_url
 from datetime import datetime, timedelta
 
 

@@ -35,20 +35,31 @@ refreshing the dashboard does not rescore previously saved jobs. Materials
 already use the selected CV; this change does not add CV upload or a new
 "Matched using" label. Optional semantic failures retain keyword-only scoring.
 
-## Deferred — future user product (2026-10-15)
+## User product — staged separately from the personal dashboard
 
-CV upload is **not the next personal-main feature**. The previous Phase 2.1a
-proposal is superseded by `USER_PRODUCT.md`: a coordinated future `user` branch
-for arbitrary-profession CVs, user-owned data and bring-your-own credentials.
-No target date or implementation now; do not merge this redesign into `main`.
+CV upload is **not a personal-main feature**. The coordinated user product is
+being implemented incrementally on `feat/users`, as documented in
+`USER_PRODUCT.md`; do not merge its ownership redesign into `main`.
 
-The future UI must include onboarding/setup readiness, profession-appropriate
-filters and gap feedback, protected PDF/DOCX upload, visible active CV and
-reset/delete controls. It must handle missing/invalid provider or optional
-Sheets configuration without using the owner's resources. Credentials are
-write-only inputs with masked status, never displayed back or stored in browser
-localStorage. The deployment model and backend ownership contracts must be
-agreed first.
+`frontend/user-dashboard.html` has workspace-scoped Command Deck, Curated Jobs,
+and Scrape Monitor views. Scrape Monitor mirrors the personal monitor's
+terminal, progress rail, summary figures, board status, and selectable run
+history, but uses only workspace APIs under `/api/user/v1/`. Structured events
+and per-source results are persisted for polling and history. It starts
+manually with the saved profile; it does not call the personal scraper,
+schedule runs, or use owner data. Its independent providers currently include
+RemoteOK, Remotive, Arbeitnow, Himalayas, Jobicy, The Muse, Working Nomads,
+and two We Work Remotely RSS feeds. Credentialed Adzuna, personal HTML/browser
+boards, and optional JobSpy/Crawl4AI sources remain future parity work.
+Providers and in-process background execution are not verified for production.
+CV & Resume Studio, Auto-Apply Cockpit, and Pipeline Tracker remain unavailable
+until their own user-owned APIs and workflows are implemented.
+
+Remaining user-product work includes protected PDF/DOCX upload, visible active
+CV and reset/delete controls, and profession-appropriate CV feedback. Missing
+or invalid provider and optional Sheets configuration must never fall back to
+the owner's resources. Credentials are write-only inputs with masked status,
+never displayed back or stored in browser localStorage.
 
 Existing personal CV/profile editing and variant workflows remain unchanged.
 The dropzone is a **working upload** now (2026-10-28, `POST /api/cv/upload`):

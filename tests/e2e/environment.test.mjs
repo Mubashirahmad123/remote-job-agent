@@ -16,7 +16,7 @@ function fixture(commentStyle) {
   const root = mkdtempSync(resolve(tmpdir(), 'rja-env-isolation-'));
   try {
     // Copy source only, never .env, keys, caches, DBs, CVs or __pycache__.
-    for (const directory of ['api', 'tools']) {
+    for (const directory of ['api', 'tools', 'packages']) {
       cpSync(resolve(REPO, directory), resolve(root, directory), {
         recursive: true,
         filter: (path) => statSync(path).isDirectory()

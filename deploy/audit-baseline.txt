@@ -17,7 +17,11 @@
 # Regenerate wholesale with:
 #     python deploy/dependency_audit.py --update-baseline
 #
-# Recorded: 2026-10-29
+# Recorded: 2026-10-29; updated 2026-12-24
+#
+# 2026-12-24: orjson and pillow entries have no fixed release. orjson is pulled in
+# only by chromadb and is never imported here; the pillow flaw needs ImageMath
+# divide/modulo, which this repo does not use. Upgrade once a fix is published.
 
 certifi==2026.7.22 PYSEC-2026-4320
 chromadb==1.1.1 PYSEC-2026-311
@@ -25,5 +29,9 @@ chromadb==1.1.1 PYSEC-2026-3813
 chromadb==1.1.1 PYSEC-2026-3814
 chromadb==1.1.1 PYSEC-2026-3815
 json-repair==0.25.2 GHSA-xf7x-x43h-rpqh
-opentelemetry-api==1.34.1 CVE-2026-114603
+orjson==3.12.0 PYSEC-2026-4403
+orjson==3.12.0 PYSEC-2026-4404
+orjson==3.12.0 PYSEC-2026-4405
+orjson==3.12.0 PYSEC-2026-4406
+pillow==13.0.0 CVE-2026-137940
 uv==0.11.33 PYSEC-2026-4321

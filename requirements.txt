@@ -84,8 +84,14 @@ fpdf2==2.8.8
 # all four. The upper bound matches pyasn1-modules, used by Google auth.
 pyasn1>=0.6.5,<0.7
 # filelock 4.0.12 has 10 NEW PYSEC advisories (filelock is a transitive dep of
-# huggingface-hub etc.); pinned to 4.2.4 which clears them all.
-filelock>=4.2.0,<5
+# huggingface-hub etc.); 4.2.4 cleared those, and 4.3.0 clears 30 more.
+filelock>=4.3.0,<5
+# Transitive floors: OpenTelemetry (crewai) CVE-2026-114603/126360 are fixed in
+# 1.45.2; soupsieve (beautifulsoup4) CVE-2026-126190/126191/126193 in 4.0.0.
+opentelemetry-api>=1.45.2,<2
+soupsieve>=4.0.0,<5 ; python_full_version >= '3.11.5'
+# OAuthlib 4.0.0 is affected by CVE-2026-49272; 4.0.1 contains the fix.
+oauthlib==4.0.1
 # litellm: the 2026-10-28 direct pin litellm==1.100.4 (CVE-2026-114612, fixed
 # 1.100.4+) was removed the same day by the crawl4ai 0.9.5 migration — the
 # hard-pinned unclecode-litellm fork collides on the litellm module tree. The
@@ -117,3 +123,16 @@ httpx==0.28.1  # required for fastapi.testclient.TestClient (tests/test_api_phas
 
 # Session auth (api/auth.py)
 argon2-cffi==25.1.0  # Argon2id password hashing for user login
+
+# Future user product foundation (feat/users): PostgreSQL is canonical.
+# SQLAlchemy stays on the mature 2.0 line while the isolated tenant service is
+# introduced; asyncpg is the async PostgreSQL driver used by its runtime.
+SQLAlchemy==2.0.52
+asyncpg==0.32.0
+alembic==1.20.1
+# Test-only async SQLite driver for database-contract tests; production uses
+# asyncpg/PostgreSQL and never falls back to the personal-agent SQLite store.
+aiosqlite==0.22.1
+# Official request signing, models, and Email Delivery client for the isolated
+# user-product lifecycle outbox. The legacy personal-agent path does not use it.
+oci==2.190.0
