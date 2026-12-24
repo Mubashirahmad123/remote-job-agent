@@ -13,4 +13,8 @@ def alias(name: str, target: str) -> None:
     if name == "__main__":  # python -m tools.<module>
         runpy.run_module(target, run_name="__main__")
     else:
-        sys.modules[name] = import_module(target)
+        module = import_module(target)
+        # A thread already waiting on this import is handed the original module
+        # object, not the replacement below, so that one must resolve names too.
+        sys.modules[name].__getattr__ = lambda attribute: getattr(module, attribute)
+        sys.modules[name] = module
