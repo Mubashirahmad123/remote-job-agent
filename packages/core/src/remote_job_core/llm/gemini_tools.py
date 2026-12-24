@@ -8,6 +8,7 @@ import os
 import json
 import re
 from pathlib import Path
+from remote_job_core.paths import PROJECT_ROOT
 from datetime import datetime
 from dotenv import load_dotenv
 from tools.font_utils import UnicodePDF
@@ -272,7 +273,7 @@ def _resolve_cv_path(cv_path_override=None):
     if cv_path_override:
         resolved = Path(cv_path_override)
         if not resolved.is_absolute():
-            resolved = Path(__file__).resolve().parents[1] / resolved
+            resolved = PROJECT_ROOT / resolved
         if resolved.exists():
             return resolved
         print(f"Selected CV not found: {cv_path_override} — falling back to CV_PATH")
@@ -281,7 +282,7 @@ def _resolve_cv_path(cv_path_override=None):
         return None
     resolved = Path(cv_path)
     if not resolved.is_absolute():
-        resolved = Path(__file__).resolve().parents[1] / resolved
+        resolved = PROJECT_ROOT / resolved
     return resolved if resolved.exists() else None
 
 

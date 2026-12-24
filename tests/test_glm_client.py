@@ -426,7 +426,11 @@ class TestDefaultModelCurrency:
         assert glm_client.resolve_model("") == "glm-4.5-flash"
         assert glm_client.resolve_model("  glm-4.6 ") == "glm-4.6"
 
-    @pytest.mark.parametrize("module_path", ["agents/gemini_tools", "tools/cv_parser", "tools/resume_generator"])
+    @pytest.mark.parametrize("module_path", [
+        "packages/core/src/remote_job_core/llm/gemini_tools",
+        "packages/core/src/remote_job_core/materials/cv_parser",
+        "packages/core/src/remote_job_core/materials/resume_generator",
+    ])
     def test_chain_call_sites_defer_to_the_shared_default(self, module_path):
         # The three chain call sites must default via glm_client.DEFAULT_MODEL
         # (source text check: tests run without importing the heavy modules).
@@ -441,7 +445,11 @@ class TestDefaultModelCurrency:
 # 5. The three consumers use the HTTP client and never import the SDK
 # ---------------------------------------------------------------------------
 
-CONSUMERS = ["agents/gemini_tools.py", "tools/cv_parser.py", "tools/resume_generator.py"]
+CONSUMERS = [
+    "packages/core/src/remote_job_core/llm/gemini_tools.py",
+    "packages/core/src/remote_job_core/materials/cv_parser.py",
+    "packages/core/src/remote_job_core/materials/resume_generator.py",
+]
 
 
 class TestConsumersWiredToTheHttpClient:
@@ -472,7 +480,7 @@ class TestConsumersWiredToTheHttpClient:
         # Its docstring documents `python tools/cv_parser.py <cv.pdf>`, which puts
         # tools/ (not the repo root) on sys.path[0]. Without the flat fallback
         # import that documented invocation would break.
-        src = (REPO_ROOT / "tools/cv_parser.py").read_text(encoding="utf-8")
+        src = (REPO_ROOT / "packages/core/src/remote_job_core/materials/cv_parser.py").read_text(encoding="utf-8")
         assert re.search(r"^\s*import glm_client as _glm", src, re.M)
 
     def test_all_three_modules_import_without_zhipuai_installed(self):

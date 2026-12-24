@@ -41,7 +41,7 @@ from tools.embedding_matcher import (
 )
 
 REPO = Path(__file__).resolve().parents[1]
-SCANNED_DIRS = ("api", "agents", "tools")
+SCANNED_DIRS = ("api", "agents", "tools", "packages/core/src")
 
 EMBEDDINGS = {
     "experience": [0.1, -0.25, 3.5, 0.0, 1e-17, 2.0 ** 0.5],

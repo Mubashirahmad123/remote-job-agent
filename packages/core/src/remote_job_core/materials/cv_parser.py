@@ -10,6 +10,7 @@ import json
 import re
 import hashlib
 from pathlib import Path
+from remote_job_core.paths import PROJECT_ROOT
 from datetime import datetime
 from dotenv import load_dotenv
 from remote_job_core.llm.glm_client import DEFAULT_MODEL as _GLM_DEFAULT_MODEL
@@ -232,7 +233,7 @@ def extract_cv_text(cv_path: str) -> str:
 def _get_cache_path(cv_path: str) -> Path:
     """Get cache file path based on CV file hash."""
     file_hash = hashlib.md5(open(cv_path, "rb").read()).hexdigest()[:16]
-    cache_dir = Path(__file__).resolve().parents[1] / "cache"
+    cache_dir = PROJECT_ROOT / "cache"
     cache_dir.mkdir(exist_ok=True)
     return cache_dir / f"cv_profile_{file_hash}.json"
 

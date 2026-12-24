@@ -32,7 +32,7 @@ with TestClient(create_app()) as client:
         "profile": profile.status_code,
         "stats_after": after.status_code,
         "parser_was_lazy": not imported_before,
-        "parser_from_fixture": bool(parser) and Path(parser.__file__).resolve() == root / "tools/cv_parser.py",
+        "parser_from_fixture": bool(parser) and Path(parser.__file__).resolve() == root / "packages/core/src/remote_job_core/materials/cv_parser.py",
         "api_token_loaded": bool(os.getenv("API_TOKEN")),
         "apply_token_loaded": bool(os.getenv("APPLY_API_TOKEN")),
     }

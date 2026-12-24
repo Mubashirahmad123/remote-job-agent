@@ -299,7 +299,7 @@ add_result(
 # ═══════════════════════════════════════════════════════════════════════
 # 10. Enabled Scraper Boards & Integration Config
 # ═══════════════════════════════════════════════════════════════════════
-scrapper = PROJECT_ROOT / "agents/scrapper.py"
+scrapper = PROJECT_ROOT / "packages/core/src/remote_job_core/pipeline/scrapers/scrapper.py"
 if check_file(scrapper):
     try:
         content = scrapper.read_text(encoding='utf-8', errors='ignore')
@@ -372,7 +372,7 @@ add_result(
 # ═══════════════════════════════════════════════════════════════════════
 # 13. Legacy Matcher = Production, Shadow = Opt-In
 # ═══════════════════════════════════════════════════════════════════════
-curator = PROJECT_ROOT / "agents/curator.py"
+curator = PROJECT_ROOT / "packages/core/src/remote_job_core/pipeline/curator.py"
 matching_shadow = PROJECT_ROOT / "tools/matching_shadow.py"
 if check_file(curator):
     try:

@@ -1,9 +1,10 @@
 import hashlib
 import json
 from pathlib import Path
+from remote_job_core.paths import PROJECT_ROOT
 
 
-DEFAULT_SEEN_JOBS_PATH = Path(__file__).resolve().parents[1] / "seen_jobs.json"
+DEFAULT_SEEN_JOBS_PATH = PROJECT_ROOT / "seen_jobs.json"
 
 
 def normalize_url(url: str) -> str:

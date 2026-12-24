@@ -36,7 +36,7 @@ def _load_curator_module(monkeypatch):
     import importlib.util
     import dotenv
     repo = Path(__file__).resolve().parents[1]
-    path = repo / "agents" / "curator.py"
+    path = repo / "packages/core/src/remote_job_core/pipeline/curator.py"
     spec = importlib.util.spec_from_file_location("_curator_ledger_test", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

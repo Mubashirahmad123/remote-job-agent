@@ -14,6 +14,7 @@ import os
 import hashlib
 import re
 from pathlib import Path
+from remote_job_core.paths import PROJECT_ROOT
 from typing import Dict, List, Optional, Tuple
 
 # =============================================================================
@@ -113,7 +114,7 @@ class CVLibrary:
             resolved = Path(dir_path)
             if not resolved.is_absolute():
                 # Resolve relative to project root (parent of tools/)
-                resolved = Path(__file__).resolve().parents[1] / resolved
+                resolved = PROJECT_ROOT / resolved
             if resolved.is_dir():
                 self._cv_dir = resolved
                 self._discover_dir(resolved)
@@ -126,7 +127,7 @@ class CVLibrary:
         if single:
             single_path = Path(single)
             if not single_path.is_absolute():
-                single_path = Path(__file__).resolve().parents[1] / single_path
+                single_path = PROJECT_ROOT / single_path
             if single_path.exists():
                 self._register(single_path)
             else:

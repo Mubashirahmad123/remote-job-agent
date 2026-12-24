@@ -8,7 +8,7 @@ from pathlib import Path
 # Ensure project root is on sys.path so that 'tools' package is importable
 _project_root = Path(__file__).resolve().parents[1]
 if str(_project_root) not in sys.path:
-    sys.path.insert(0, str(_PROJECT_ROOT))
+    sys.path.insert(0, str(_project_root))
 
 import gspread
 from google.oauth2.service_account import Credentials

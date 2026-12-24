@@ -494,6 +494,12 @@ def test_every_api_route_is_gated_except_the_auth_endpoints(client):
                 # PostgreSQL is not configured; it still fails closed.
                 checked += 1
                 continue
+            if path == "/api/user/v1/auth/logout":
+                # Checks CSRF before the session, so it refuses with 403.
+                assert response.status_code == 403, f"{method} {path} is not gated"
+                assert response.json()["detail"] == "CSRF validation failed"
+                checked += 1
+                continue
             assert response.status_code == 401, f"{method} {path} is not gated"
             checked += 1
     assert checked >= 10, f"route table looks wrong, only checked {checked}"
