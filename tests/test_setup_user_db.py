@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from api.user_product.auth import find_account_workspace, password_matches
 from api.user_product.database import UserDatabase
 from api.user_product.models import Base
-from setup_user_db import create_user, write_env
+from setup_user_db import create_user, override_warning, write_env
 
 
 def test_only_the_database_line_is_replaced(tmp_path):
@@ -16,6 +16,14 @@ def test_only_the_database_line_is_replaced(tmp_path):
     env.write_text("GROQ_API_KEY=a=b\n# USER_DATABASE_URL=\nUSER_DATABASE_URL=old\nLAST=1\n")
     write_env(env, "new")
     assert env.read_text() == "GROQ_API_KEY=a=b\n# USER_DATABASE_URL=\nLAST=1\nUSER_DATABASE_URL=new\n"
+
+
+def test_a_setting_outside_env_file_is_reported_without_its_value(monkeypatch):
+    monkeypatch.delenv("USER_DATABASE_URL", raising=False)
+    assert override_warning("new") == ""
+    monkeypatch.setenv("USER_DATABASE_URL", "postgresql+asyncpg://postgres:old-secret@localhost/x")
+    assert "Remove-Item Env:USER_DATABASE_URL" in override_warning("new")
+    assert "old-secret" not in override_warning("new")
 
 
 def test_created_user_can_log_in_and_is_not_duplicated(tmp_path):

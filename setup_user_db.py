@@ -49,6 +49,18 @@ def write_env(path: Path, url: str) -> None:
     path.write_text("\n".join([*kept, f"USER_DATABASE_URL={url}"]) + "\n", encoding="utf-8")
 
 
+def override_warning(app_url: str) -> str:
+    """Explain a USER_DATABASE_URL set outside .env, which always wins over it."""
+    if os.getenv("USER_DATABASE_URL") in (None, "", app_url):
+        return ""
+    return (
+        "WARNING: this terminal has its own USER_DATABASE_URL, which overrides .env, so the app would\n"
+        "still use the old database. In PowerShell remove it, then start the server again:\n"
+        "  Remove-Item Env:USER_DATABASE_URL\n"
+        "  [Environment]::SetEnvironmentVariable('USER_DATABASE_URL', $null, 'User')"
+    )
+
+
 async def setup(args: argparse.Namespace, password: str) -> str:
     server = {"host": args.host, "port": args.port, "user": args.admin, "password": password}
     connection = await asyncpg.connect(database="postgres", **server)
@@ -122,6 +134,8 @@ def main() -> int:
         return 1
     write_env(args.env_file, app_url)
     print(f"Database '{args.database}' is ready and {args.env_file.name} now uses the role '{ROLE}'.")
+    if warning := override_warning(app_url):
+        print(warning)
     if args.create_user:
         print("Now choose the login for the website (password: at least 12 characters).")
         try:
