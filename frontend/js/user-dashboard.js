@@ -35,7 +35,7 @@
   var scrapePollTimer = null;
   var selectedScrapeRunId = '';
   var mobileNavOpen = false;
-  var viewTitles = {'command-deck': 'Command Deck', 'curated-jobs': 'Curated Jobs', 'scrape-monitor': 'Scrape Monitor'};
+  var viewTitles = {'command-deck': 'Command Deck', 'curated-jobs': 'Curated Jobs', 'scrape-monitor': 'Scrape Monitor', 'resume-studio': 'CV & Resume Studio', 'auto-apply': 'Auto-Apply Cockpit', 'pipeline-tracker': 'Pipeline Tracker'};
 
   function csrf() {
     var match = document.cookie.match(/(?:^|; )rja_user_csrf=([^;]*)/);
@@ -154,6 +154,7 @@
       window.history.replaceState(null, '', '#' + viewId);
     }
     if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+    document.dispatchEvent(new window.CustomEvent('user-view', {detail: viewId}));
     closeMobileNav();
   }
   function formatDate(value) {
@@ -391,6 +392,8 @@
       invalid_source_response: 'The board returned an unexpected response.',
       response_too_large: 'The board response exceeded the size limit.',
       profile_roles_missing: 'Add target roles to your profile.',
+      time_limit: 'Skipped because this run took too long.',
+      run_interrupted: 'The server stopped during this run. Start another.',
       all_sources_failed: 'No supported board completed this run.',
       scrape_run_failed: 'The run could not be completed.'
     };

@@ -48,6 +48,18 @@ test('verification page consumes the link token and reports success', async () =
   dom.window.close();
 });
 
+test('a password the server rejects gets a readable message', async () => {
+  const dom = await loadPage('user-login.html', 'user-auth.js', 'https://app.example.test/user-login.html',
+    async () => ({ ok: false, status: 422, json: async () => ({ detail: [{ msg: 'too short' }] }) }));
+  const form = dom.window.document.querySelector('[data-user-auth]');
+  form.elements.email.value = 'a@example.test';
+  form.elements.password.value = 'short';
+  form.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+  await waitFor(() => form.querySelector('.ua-status').dataset.kind === 'error');
+  assert.match(form.querySelector('.ua-status').textContent, /at least 12 characters/);
+  dom.window.close();
+});
+
 test('password reset request uses an anti-enumeration response', async () => {
   let request;
   const dom = await loadPage(
@@ -222,10 +234,7 @@ test('user dashboard stores workspace jobs and evaluates with visible evidence',
   assert.equal(document.getElementById('jobsNavCount').textContent, '1');
   const unavailableSections = [...document.querySelectorAll('.ud-nav-disabled')].map((node) => node.textContent);
   assert.equal(document.querySelector('[data-user-view="scrape-monitor"]').disabled, false);
-  assert.ok(!unavailableSections.some((label) => /Scrape Monitor/.test(label)));
-  assert.ok(unavailableSections.some((label) => /CV & Resume Studio/.test(label)));
-  assert.ok(unavailableSections.some((label) => /Auto-Apply Cockpit/.test(label)));
-  assert.ok(unavailableSections.some((label) => /Pipeline Tracker/.test(label)));
+  assert.deepEqual(unavailableSections, []);
   document.getElementById('userSidebarBrand').click();
   assert.equal(document.documentElement.getAttribute('data-user-sidebar'), 'collapsed');
   assert.equal(dom.window.localStorage.getItem('rja-user-sidebar'), 'collapsed');

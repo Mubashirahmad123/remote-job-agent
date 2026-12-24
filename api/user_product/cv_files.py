@@ -68,6 +68,11 @@ def _docx_text(body: bytes) -> str:
     )
 
 
+def path_for(key: str) -> Path:
+    """Return the on-disk path of a stored CV, for server-side use only."""
+    return _path(key)
+
+
 def _path(key: str) -> Path:
     root = Path((os.getenv("USER_CV_DIR") or "").strip() or "data/user_cvs")
     root = (PROJECT_ROOT / root).resolve()

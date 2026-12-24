@@ -1,5 +1,30 @@
 # CHANGELOG.md
 
+## 2026-12-24 — user product: CV studio, Auto-Apply, tracker
+
+- Add the three missing dashboard sections and `python user_worker.py`, which
+  sends queued email, runs opt-in daily searches and processes Auto-Apply.
+- Auto-Apply submits on Greenhouse, Lever, Ashby and Workable for users who
+  consent. It needs `USER_AUTO_APPLY_ENABLED=true`, keeps a daily limit, and
+  stops at a CAPTCHA or an unanswered question. No real application was sent
+  during development. The personal agent's submit switch is unchanged.
+- Encrypt users' AI keys with `USER_SECRET_KEY`; drafts use the user's own key.
+- Send email by SMTP, or print links in local mode.
+- Fix sign-up and password reset failing on PostgreSQL when the app uses a role
+  that obeys RLS. SQLite tests could not show this; a PostgreSQL test now does.
+- Migration `0008_automation_tracker` adds three tables with forced RLS.
+- Independent review of this work found 11 defects, all fixed with tests. The
+  worst could report an unsent application as sent, or apply twice to one
+  posting. Migration `0009_apply_safety` adds a posting key and a claim ID.
+- Users can edit and remove the answers Auto-Apply has saved.
+- Add `python setup_user_db.py` to prepare a local PostgreSQL database;
+  `--create-user` also creates a login.
+- Tests: three scrape API tests could start the real scraper if their worker
+  was slow. They now wait for it.
+- An unreachable user database gives a 503 and one clear log line. The login
+  page explains a rejected password.
+- Pin `cryptography`. Document the graphify code graph in `AGENTS.md`.
+
 ## 2026-12-24 — CI repair on `feat/users`
 
 - Finish the `packages/core` move: old `agents.*`/`tools.*` names are aliases of

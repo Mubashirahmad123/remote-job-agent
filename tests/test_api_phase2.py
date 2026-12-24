@@ -21,9 +21,18 @@ from api.app import create_app
 
 
 @pytest.fixture(autouse=True)
-def _clean_registry():
+def _clean_registry(monkeypatch):
+    """Let every worker finish while its fake pipeline is still in place.
+
+    Depending on ``monkeypatch`` makes this teardown run first. Otherwise a
+    worker that starts late finds the real pipeline and scrapes for real.
+    """
+    before = set(threading.enumerate())
     runs.reset_registry()
     yield
+    for thread in set(threading.enumerate()) - before:
+        if thread.is_alive():  # false for a helper its worker is only now starting
+            thread.join(timeout=20)
     runs.reset_registry()
 
 

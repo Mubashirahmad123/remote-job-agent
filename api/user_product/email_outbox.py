@@ -9,7 +9,7 @@ from datetime import timedelta
 from sqlalchemy import or_, select, update
 
 from api.user_product.auth import RESET_PASSWORD, VERIFY_EMAIL, issue_account_token
-from api.user_product.database import UserDatabase
+from api.user_product.database import UserDatabase, set_workspace
 from api.user_product.email import LifecycleEmailSender
 from api.user_product.models import (
     Account,
@@ -40,6 +40,8 @@ async def enqueue_lifecycle_email(
     """Enqueue notification metadata in the account transaction, never a token."""
     if purpose not in _SUPPORTED_PURPOSES:
         raise ValueError("Unsupported lifecycle email purpose")
+    # Sign-up and password reset have no session yet, so nothing has set this.
+    await set_workspace(session, workspace_id)
     item = LifecycleEmailOutbox(
         account_id=account_id,
         workspace_id=workspace_id,

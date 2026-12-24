@@ -1,5 +1,24 @@
 # TESTER.md — Testing Guide
 
+## 2026-12-25 — user product: CV studio, Auto-Apply, tracker
+
+Run on Windows with the locked packages. **No real application was sent.** Real
+forms on the four supported sites were only opened and read; submission was
+tested on synthetic pages in offline Chromium.
+
+- Python suite: 1,847 passed, 51 skipped, run in four parallel parts.
+- Dashboard e2e (Node): 108 passed.
+- Offline Chromium form tests (`RUN_OFFLINE_BROWSER_TESTS=1`): 19 passed.
+- PostgreSQL 17: migration `0009` up, down and up; workspace isolation; sign-up
+  and worker with a role that obeys RLS. 2 passed.
+- Full journey in Chromium against PostgreSQL: sign-up, printed link, login,
+  profile, CV, evaluation, key, consent, one worker attempt on a made-up link
+  (reported closed), tracker, mobile width. A second user saw no data.
+
+The tests for the review findings were also run on the code before the fixes and
+failed there. Not covered: real submissions, SMTP delivery to a real mailbox,
+OCI Vault reads, keyboard and contrast review, the worker in Docker.
+
 ## 2026-10-31 — scrape progress and fill-review regressions
 
 The `feat/fix` report below is historical evidence from the user's Windows

@@ -285,8 +285,10 @@ Object Storage, Vault, and Email Delivery are the v1 infrastructure target.
       invented experience; original software workflow regression-tested.
 - [ ] Credential lifecycle, retention/deletion, backup/restore and migrations
       documented and tested for the chosen deployment model.
-- [ ] Main's existing submit kill-switch and human-review requirements remain
-      intact; this redesign does not authorize auto-submit or captcha evasion.
+- [ ] The personal agent's submit kill-switch and human review remain intact.
+      The user product may submit by itself (owner decision, 2026-12-24) only for
+      a user who turned it on and consented, within their daily limit, and never
+      past a CAPTCHA or a question the user has not answered.
 - [ ] Two-workspace API, RLS, worker, cache, queue, and Object Storage tests
       prove no cross-workspace resource can be read, changed, searched,
       downloaded, deduplicated, claimed, or charged.
@@ -357,20 +359,18 @@ deliberately not yet a deployable public product:
   `/api/user/v1/*` endpoints. The Scrape Monitor slice adds an authenticated
   manual run, live terminal-style events, board status, progress, selectable
   run history, polling, and automatic evaluation evidence for new jobs. These
-  use only workspace APIs and persistence. The other requested dashboard
-  sections remain unavailable until their own user-scoped workflows exist.
+  use only workspace APIs and persistence.
 - `/api/user/v1/materials` provides workspace-scoped reviewable material
-  records. Generation uses an injectable adapter; without one, the route
-  responds unavailable and never falls back to personal-agent credentials,
-  files, or pipeline state.
+  records. Drafts are written with the user's own provider key and active CV.
+  Without them the route says what is missing; it never falls back to
+  personal-agent credentials, files, or pipeline state.
 - `GET`/`PUT /api/user/v1/settings/integrations` and
   `frontend/user-settings.html` expose a write-only provider-key workflow.
-  PostgreSQL stores only a workspace-scoped OCI Vault reference and safe
-  configuration metadata; the Vault adapter code exists in
-  `api/user_product/oci_vault.py`, but **configuration and production wiring
-  are unverified** — real deployment fails closed with `503` until OCI env
-  vars (OCI_TENANCY_OCID, OCI_USER_OCID, OCI_KEY_FINGERPRINT, OCI_PRIVATE_KEY,
-  OCI_VAULT_ID) are set at deployment time.
+  Keys are encrypted with AES-256-GCM before they are stored in PostgreSQL. The
+  master key is `USER_SECRET_KEY` in the server environment, and each ciphertext
+  is bound to its workspace and provider. Users can check or remove a key. The
+  OCI Vault adapter remains as an alternative but cannot read keys back yet, so
+  it does not support drafting. With neither configured the route returns `503`.
 - `GET`/`DELETE /api/user/v1/settings/sessions` lets a user inspect and revoke
   only their own opaque sessions. The API exposes a generated session handle
   and timestamps, never a raw cookie or its persisted hash.
@@ -389,7 +389,7 @@ deliberately not yet a deployable public product:
   through independent adapters; it saves matching postings, structured
   terminal events, and per-source run results to the authenticated workspace
   and evaluates newly saved jobs against the exact saved profile version. It
-  does not use the personal scraper, schedule runs, or send profile eligibility,
+  does not use the personal scraper or send profile eligibility,
   preferences, or skills to providers. Remotive and Jobicy receive at most
   three saved target-role strings as public search terms; The Muse receives
   only the verified software/IT category and reports unsupported professions
@@ -398,9 +398,7 @@ deliberately not yet a deployable public product:
   parity is being built in stages. The run currently executes
   as an in-process FastAPI background task; a process restart can interrupt it,
   so this is not a durable production worker. Live provider responses and
-  production network behavior remain unverified. CV & Resume Studio,
-  Auto-Apply Cockpit, and Pipeline Tracker remain unavailable pending their
-  workspace-owned storage, APIs, worker boundaries, and safety behavior.
+  production network behavior remain unverified.
   Owner CV, apply, and tracker routes are never substitutes for those product
   APIs.
 - User dashboard and account pages offer a persistent light/dark theme
@@ -434,18 +432,38 @@ deliberately not yet a deployable public product:
   Text is extracted locally, with no LLM call and no shared parser cache. A file
   is kept only if text can be read from it. `user_cvs` (migration `0007`) holds
   metadata and extracted text under forced RLS. Files are stored on local disk
-  under `USER_CV_DIR`, separate from the personal agent's `CV_DIR`; Object
-  Storage is not implemented. Uploaded CVs are not yet parsed into a profile or
-  used for matching, there is no active-CV selection, and uploads have no
-  rate limit or per-workspace storage quota.
+  under `USER_CV_DIR`, separate from the personal agent's `CV_DIR`. The first CV
+  becomes active and the user can switch it. Limits: 20 CVs per workspace and 20
+  uploads per hour. CVs are not parsed into a structured profile.
+- **Auto-Apply** (`api/routers/user_auto_apply.py`, `apply_service.py`,
+  `apply_browser.py`) fills and submits applications on Greenhouse, Lever, Ashby
+  and Workable. It runs only when the server sets `USER_AUTO_APPLY_ENABLED=true`
+  **and** the user turned it on with explicit consent. It applies only to jobs
+  whose eligibility passed (unknown is opt-in) and whose fit score reaches the
+  user's minimum, up to their daily limit. It never answers a question by
+  guessing: it stops, shows the question, and reuses the user's answer later. It
+  stops at a CAPTCHA. If a submission cannot be confirmed it is marked
+  `unconfirmed` and is never sent again automatically. Other sites need the user
+  to apply; LinkedIn and Indeed prohibit automated applying.
+  The same posting saved under two links is sent once, a job marked applied in
+  the tracker is never sent, and tightened settings drop jobs already queued.
+  Users can read, correct and remove their saved answers.
+- **Pipeline Tracker** (`api/routers/user_tracker.py`) tracks a stage and notes
+  per saved job. Confirmed submissions are added automatically.
+- **`python user_worker.py`** sends queued email, runs the opt-in daily search
+  and processes Auto-Apply for every workspace, each inside its own RLS context.
+  State is in PostgreSQL, so it can be restarted at any time. Company career
+  pages the user adds are searched along with the public boards.
+- Email uses SMTP (`USER_SMTP_*`), OCI, or local mode, which prints links in the
+  terminal.
 
-Still intentionally absent: scheduled/durable workspace scraping, external
-material providers, structured CV parsing, Object Storage, and scheduled workspace
-discovery/dispatch for background delivery. The password-reset API exists, but
-cannot be used until email delivery is configured. CV, auto-apply, and tracker
-UI/workflows remain separate future steps. None of the legacy personal-agent
-pipeline has been made multi-tenant or authorized for public users by this
-foundation.
+Not done yet: Object Storage, account deletion and data export, structured CV
+parsing, reading keys back from OCI Vault, per-workspace AI budgets, ADRs, threat
+model, backup and restore procedure, and a production deployment (including the
+worker in Docker Compose). Real forms on all four sites were read without
+sending anything; **no real application has been submitted**, so live submission
+and confirmation pages are unverified. None of the legacy personal-agent pipeline
+has been made multi-tenant or authorized for public users.
 
 Related: `PM.md` §2.1 and §5 (Scenario A vs Scenario B), `ARCHITECTURE.md` §4b,
 `BACKEND.md`, `FRONTEND.md`, and `PRODUCTION.md` §9.

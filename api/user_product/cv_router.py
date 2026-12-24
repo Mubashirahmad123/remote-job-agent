@@ -10,8 +10,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, select, update
 
+from api.ratelimit import RateLimiter
 from api.user_product import cv_files
 from api.user_product.auth import SessionIdentity
 from api.user_product.database import UserDatabase
@@ -25,6 +27,10 @@ router = APIRouter(
     tags=["user-cv"],
     dependencies=[Depends(require_user_identity)],
 )
+
+
+MAX_CVS = 20
+_upload_limiter = RateLimiter(limit=20, window_seconds=3600)
 
 
 def _max_upload_mb() -> int:
@@ -105,6 +111,22 @@ async def upload_cv(
     The browser sends raw file bytes with ``?filename=`` as metadata. A file is
     kept only if text can be read from it; otherwise nothing is stored.
     """
+    decision = _upload_limiter.allow(identity.workspace_id)
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=429, detail="Too many uploads. Try again later.",
+            headers={"Retry-After": str(decision.retry_after)},
+        )
+    async with database.transaction(identity.workspace_id) as session:
+        stored = await session.scalar(
+            select(func.count()).select_from(UserCV).where(
+                UserCV.workspace_id == identity.workspace_id
+            )
+        )
+    if stored >= MAX_CVS:
+        raise HTTPException(
+            status_code=409, detail=f"You can keep up to {MAX_CVS} CVs. Delete one first."
+        )
     name = _display_name(filename)
     extension = PurePosixPath(name).suffix.lower()
     body = await _read_body(request)
@@ -142,8 +164,13 @@ async def upload_cv(
                     status="parsed",
                     tags_json=json.dumps(tags),
                     extracted_text=text,
+                    is_active=stored == 0,
                 )
             )
+    except IntegrityError as exc:
+        # Two first uploads at once both tried to become the active CV.
+        cv_files.delete(key)
+        raise HTTPException(status_code=409, detail="Another upload finished first. Try again.") from exc
     except BaseException:
         cv_files.delete(key)
         raise
@@ -175,10 +202,31 @@ async def list_cvs(
             tags=json.loads(cv.tags_json) if cv.tags_json else [],
             status=cv.status,
             parse_error=cv.parse_error,
+            is_active=cv.is_active,
             created_at=cv.created_at.isoformat() if cv.created_at else "",
         )
         for cv in cvs
     ]
+
+
+@router.put("/{cv_id}/active")
+async def activate_cv(
+    cv_id: str,
+    _: None = Depends(require_csrf),
+    identity: SessionIdentity = Depends(require_user_identity),
+    database: UserDatabase = Depends(get_user_database),
+) -> dict:
+    """Choose the one CV used for generated materials and applications."""
+    async with database.transaction(identity.workspace_id) as session:
+        owned = UserCV.workspace_id == identity.workspace_id
+        cv = await session.scalar(select(UserCV).where(owned, UserCV.id == cv_id))
+        if cv is None:
+            raise HTTPException(status_code=404, detail="CV not found")
+        await session.execute(update(UserCV).where(owned).values(is_active=False))
+        await session.execute(
+            update(UserCV).where(owned, UserCV.id == cv_id).values(is_active=True)
+        )
+    return {"status": "active"}
 
 
 @router.delete("/{cv_id}")

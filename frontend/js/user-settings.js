@@ -5,6 +5,46 @@
   function csrf() { var match = document.cookie.match(/(?:^|; )rja_user_csrf=([^;]*)/); return match ? decodeURIComponent(match[1]) : ''; }
   function message(text, kind) { status.textContent = text; status.dataset.kind = kind || 'error'; }
   async function loadSessions() { try { var response = await fetch('/api/user/v1/settings/sessions', {credentials: 'same-origin'}); var data = (await response.json()).data; sessions.textContent = ''; data.forEach(function (item) { var row = document.createElement('div'), label = document.createElement('span'), end = document.createElement('button'); row.className = 'ua-session'; label.textContent = item.is_current ? 'This browser session' : 'Another signed-in session'; end.type = 'button'; end.textContent = 'End'; end.addEventListener('click', async function () { var result = await fetch('/api/user/v1/settings/sessions/' + encodeURIComponent(item.id), {method: 'DELETE', credentials: 'same-origin', headers: {'X-CSRF-Token': csrf()}}); if (result.status === 204 && item.is_current) { window.location.replace('/user-login.html'); return; } if (result.ok) loadSessions(); else message('The session could not be ended.'); }); row.append(label, end); sessions.appendChild(row); }); if (!data.length) sessions.textContent = 'No active sessions found.'; } catch (_) { sessions.textContent = 'Session status is currently unavailable.'; } }
-  async function load() { try { var response = await fetch('/api/user/v1/settings/integrations', {credentials: 'same-origin'}); if (response.status === 401) { window.location.replace('/user-login.html'); return; } var data = (await response.json()).data; state.textContent = data.length ? 'Connected: ' + data.map(function (x) { return x.provider; }).join(', ') + '. Keys remain hidden.' : 'No provider keys are connected yet.'; } catch (_) { state.textContent = 'Provider status is currently unavailable.'; } loadSessions(); }
+  function providerButton(text, label, run) {
+    var control = document.createElement('button');
+    control.type = 'button';
+    control.textContent = text;
+    control.setAttribute('aria-label', label);
+    control.addEventListener('click', async function () {
+      control.disabled = true;
+      try { await run(); } catch (_) { message('Cannot reach the server. Please try again.'); }
+      control.disabled = false;
+    });
+    return control;
+  }
+  async function detail(response, fallback) {
+    try { return (await response.json()).detail || fallback; } catch (_) { return fallback; }
+  }
+  function renderProviders(items) {
+    var container = document.getElementById('integrationList');
+    container.textContent = '';
+    items.forEach(function (item) {
+      var row = document.createElement('div'), label = document.createElement('span');
+      var url = '/api/user/v1/settings/integrations/' + encodeURIComponent(item.provider);
+      var options = {credentials: 'same-origin', headers: {'X-CSRF-Token': csrf()}};
+      row.className = 'ua-session';
+      label.textContent = item.provider + (item.validated_at ? ': working' : ': not checked');
+      row.append(label, providerButton('Check', 'Check the ' + item.provider + ' key', async function () {
+        message('Checking your key…', 'info');
+        var response = await fetch(url + '/validate', Object.assign({method: 'POST'}, options));
+        if (!response.ok) { message(await detail(response, 'The key could not be checked.')); return; }
+        message('Your ' + item.provider + ' key works.', 'success');
+        await load();
+      }), providerButton('Remove', 'Remove the ' + item.provider + ' key', async function () {
+        if (!window.confirm('Remove your ' + item.provider + ' key?')) return;
+        var response = await fetch(url, Object.assign({method: 'DELETE'}, options));
+        if (!response.ok) { message(await detail(response, 'The key was not removed.')); return; }
+        message('Provider key removed.', 'success');
+        await load();
+      }));
+      container.appendChild(row);
+    });
+  }
+  async function load() { try { var response = await fetch('/api/user/v1/settings/integrations', {credentials: 'same-origin'}); if (response.status === 401) { window.location.replace('/user-login.html'); return; } var data = (await response.json()).data; renderProviders(data); state.textContent = data.length ? 'Connected: ' + data.map(function (x) { return x.provider; }).join(', ') + '. Keys remain hidden.' : 'No provider keys are connected yet.'; } catch (_) { state.textContent = 'Provider status is currently unavailable.'; } loadSessions(); }
   form.addEventListener('submit', async function (event) { event.preventDefault(); var provider = form.elements.provider.value, secret = form.elements.secret.value; if (!secret) { message('Enter a provider key.'); return; } button.disabled = true; message('Saving provider key…', 'success'); try { var response = await fetch('/api/user/v1/settings/integrations/' + encodeURIComponent(provider), {method: 'PUT', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf()}, body: JSON.stringify({secret: secret})}); form.elements.secret.value = ''; if (!response.ok) { var body = {}; try { body = await response.json(); } catch (_) {} message(body.detail || 'The provider key was not saved.'); return; } message('Provider key saved. Its value is hidden.', 'success'); await load(); } catch (_) { message('Cannot reach the server. Please try again.'); } finally { button.disabled = false; } }); load();
 }());

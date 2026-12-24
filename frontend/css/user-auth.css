@@ -128,6 +128,8 @@ fieldset legend { padding: 0 .45rem; color: var(--ua-spruce); font-size: .9rem; 
 .ua-subtitle { margin: 0; font-size: 1.3rem; letter-spacing: -.03em; }
 .ua-session-list { display: grid; gap: .6rem; font-size: .84rem; color: var(--ua-muted); }
 .ua-session { display: flex; align-items: center; justify-content: space-between; gap: .7rem; padding: .75rem; border: 1px solid var(--ua-line); border-radius: .5rem; }
+#integrationList { margin-top: .6rem; }
+#integrationList .ua-session span { flex: 1; }
 .ua-session button { border: 0; background: transparent; color: var(--ua-spruce); font: inherit; font-weight: 700; cursor: pointer; }
 .ua-aside, .ua-profile-state, .ua-summary { transition: background-color .22s ease, color .22s ease, border-color .22s ease; }
 @media (max-width: 720px) {

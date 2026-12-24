@@ -22,10 +22,10 @@ the profile version it used instead of silently rewriting prior results.
 Users verify an account, define a profile, manage their own saved job postings,
 and deliberately evaluate those postings against the latest profile. The
 current user-product API accepts manually stored postings and supports a
-user-triggered scrape from RemoteOK and Remotive public-board APIs. Live
-provider behavior and production OCI wiring are not verified. The dashboard
-provides Command Deck, Curated Jobs, and Scrape Monitor; unsupported workflows
-remain unavailable until their user-scoped APIs exist.
+user-triggered or daily scrape from public job boards and company career pages.
+Live provider behavior and production OCI wiring are not verified. The dashboard
+provides Command Deck, Scrape Monitor, Curated Jobs, CV & Resume Studio,
+Auto-Apply Cockpit, and Pipeline Tracker.
 Account and dashboard pages support a browser-local light/dark theme preference;
 it does not configure or change production services.
 
@@ -40,15 +40,14 @@ it does not configure or change production services.
   results. The dashboard supports manual job entry, saved-job review, explicit
   evaluation, result inspection, and manual public-board scraping against a
   saved profile. Scrape history, source outcomes, and new jobs are
-  workspace-scoped; runs are not scheduled.
-- The long-term user dashboard should provide user-scoped counterparts to the
-  personal dashboard's Command Deck, Scrape Monitor, Curated Jobs, CV & Resume
-  Studio, Auto-Apply, and Pipeline Tracker. Build these separately; keep any
-  section unavailable until its user-owned API and workflow exist.
+  workspace-scoped; a daily run is opt-in.
+- Auto-Apply submits by itself on Greenhouse, Lever, Ashby, and Workable, only
+  for users who consent. It stops at a CAPTCHA or an unanswered question and
+  never reports an unconfirmed submission as sent.
 - Do not use owner CVs, credentials, Sheets, files, or personal-agent state as
   user-product fallbacks.
-- Production deployment, live email delivery, CV Object Storage, structured CV parsing, and
-  scheduled scraping remain deferred. The public-board adapters have not been
+- Production deployment, live email delivery, CV Object Storage, and structured
+  CV parsing remain deferred. The public-board adapters have not been
   verified against live provider responses.
 
 ## Evidence on Hand

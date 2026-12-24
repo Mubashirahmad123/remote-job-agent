@@ -121,6 +121,7 @@ crewai==1.6.1
     # via -r requirements.txt
 cryptography==50.0.2
     # via
+    #   -r requirements.txt
     #   oci
     #   pdfminer-six
     #   pyjwt

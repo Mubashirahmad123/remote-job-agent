@@ -313,3 +313,16 @@ def test_password_reset_revokes_existing_sessions(tmp_path):
         assert all(not hasattr(item, "raw_token") and not hasattr(item, "token") for item in outbox_items)
     finally:
         asyncio.run(database.dispose())
+
+
+def test_unreachable_database_gives_one_clear_answer(capsys):
+    from api.app import create_app
+
+    app = create_app()
+    app.state.user_product_database = UserDatabase("postgresql+asyncpg://u:hidden-pw@127.0.0.1:1/x")
+    response = TestClient(app, raise_server_exceptions=False).post(
+        "/api/user/v1/auth/login", json={"email": "a@example.test", "password": "long-enough-password"}
+    )
+    assert response.status_code == 503 and "not available" in response.json()["detail"]
+    printed = capsys.readouterr().out
+    assert "setup_user_db.py" in printed and "hidden-pw" not in printed
