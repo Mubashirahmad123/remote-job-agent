@@ -84,8 +84,12 @@ fpdf2==2.8.8
 # all four. The upper bound matches pyasn1-modules, used by Google auth.
 pyasn1>=0.6.5,<0.7
 # filelock 4.0.12 has 10 NEW PYSEC advisories (filelock is a transitive dep of
-# huggingface-hub etc.); pinned to 4.2.4 which clears them all.
-filelock>=4.2.0,<5
+# huggingface-hub etc.); 4.2.4 cleared those, and 4.3.0 clears 30 more.
+filelock>=4.3.0,<5
+# Transitive floors: OpenTelemetry (crewai) CVE-2026-114603/126360 are fixed in
+# 1.45.2; soupsieve (beautifulsoup4) CVE-2026-126190/126191/126193 in 4.0.0.
+opentelemetry-api>=1.45.2,<2
+soupsieve>=4.0.0,<5 ; python_full_version >= '3.11.5'
 # OAuthlib 4.0.0 is affected by CVE-2026-49272; 4.0.1 contains the fix.
 oauthlib==4.0.1
 # litellm: the 2026-10-28 direct pin litellm==1.100.4 (CVE-2026-114612, fixed

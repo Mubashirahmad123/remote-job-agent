@@ -27,7 +27,7 @@ def test_fresh_dom_readback_retries_a_detached_locator_then_finds_chip(caplog):
     page = FakePage([RuntimeError("detached during rerender"),
                      {"inputMatch": False, "inputCount": 0, "chipMatch": True},
                      {"inputMatch": False, "inputCount": 0, "chipMatch": True}])
-    with caplog.at_level(logging.DEBUG, logger="agents.auto_applier"):
+    with caplog.at_level(logging.DEBUG, logger="remote_job_core.apply.auto_applier"):
         state, chip = _verify_file_attachment(page, "input#resume", "resume.pdf",
                                               kind="resume", allow_chip=True)
     assert (state, chip) == ("ui_confirmed", True)

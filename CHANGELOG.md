@@ -1,5 +1,30 @@
 # CHANGELOG.md
 
+## 2026-12-24 — CI repair on `feat/users`
+
+- Finish the `packages/core` move: old `agents.*`/`tools.*` names are aliases of
+  the moved modules. Repo paths (CV, cache, `seen_jobs.json`, board health) again
+  resolve to the repo root, and the detail cache loads again.
+- Remove the stand-in `agents/auto_applier.py`, which hard-coded a fake
+  applicant and stubbed the review checks. The real applier is used again.
+- Security scans (URL guard, unsafe deserialization) now cover the moved code.
+- Upgrade filelock, OpenTelemetry and soupsieve past new advisories. orjson and
+  pillow have no fixed release yet and are recorded in the audit baseline.
+
+## 2026-12-24 — user product: CV upload made safe
+
+- CV upload extracts text locally instead of calling the shared LLM parser with
+  the operator's keys and cache. Storage paths use server IDs only, so a
+  filename cannot escape the workspace folder. Files go to `USER_CV_DIR`
+  (default `data/user_cvs`). Unreadable or mismatched files are rejected and
+  leave nothing behind.
+- Add migration `0007_workspace_cvs` with forced RLS, and CV cases in the
+  PostgreSQL isolation test.
+- Fix user-product migrations failing on an empty database: revision IDs were
+  longer than Alembic's 32-character version column.
+- Fix the PostgreSQL isolation test's role grants and fixture cleanup, which had
+  kept it from passing.
+
 ## 2026-11-09 — user dashboard and theme continuation
 
 - Add the user workspace dashboard with Command Deck, Curated Jobs, a

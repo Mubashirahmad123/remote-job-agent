@@ -265,7 +265,7 @@ def curator(monkeypatch):
     monkeypatch.setenv("CV_DIR", "")
     monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **kw: None)
     monkeypatch.setattr(cv_library, "_library", None)
-    path = Path(__file__).resolve().parents[1] / "agents" / "curator.py"
+    path = Path(__file__).resolve().parents[1] / "packages/core/src/remote_job_core/pipeline/curator.py"
     spec = importlib.util.spec_from_file_location("_curator_semantic_test", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

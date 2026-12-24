@@ -13,6 +13,13 @@
 - Top-level entry points: `main.py` (CrewAI pipeline), `Run.py` (setup/run), `scheduler.py` (cron), `track.py` (application tracker), `clean_jobs.py` and `format_jobs_xlsx.py` (Excel tooling).
 - Generated artifacts (`apply_packages/`, `cover_letters/`, `resumes/`, `screenshots/`, `cache/`) are gitignored — never commit them.
 
+- **Moved code (`packages/core/src/remote_job_core/`).** `agents/{scrapper,curator,gemini_tools,auto_applier}.py`
+  and `tools/{glm_client,cv_library,cv_matcher,cv_parser,embedding_matcher,resume_generator,deduplicator,scraper_utils}.py`
+  are aliases: the old name is the same module object as the new one. Edit the
+  file in the package, never the alias. Resolve repo files through
+  `remote_job_core.paths.PROJECT_ROOT`, not `Path(__file__).parents[n]`. The
+  package needs no install; importing `tools` puts it on `sys.path`.
+
 ## Build, Test, and Development Commands
 
 ```bash

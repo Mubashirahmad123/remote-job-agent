@@ -13,6 +13,7 @@ import hashlib
 import math
 import tempfile
 from pathlib import Path
+from remote_job_core.paths import PROJECT_ROOT
 from typing import Optional, List, Dict
 from dotenv import load_dotenv
 
@@ -35,7 +36,7 @@ except ImportError:
 
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
 
-BASE_DIR = Path(__file__).resolve().parents[1]
+BASE_DIR = PROJECT_ROOT
 
 # JSON, not pickle. The cache is `{section name: [float, ...]}` — pure data, so
 # a pickle bought nothing except the ability to execute arbitrary code on load:

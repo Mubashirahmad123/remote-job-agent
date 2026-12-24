@@ -6,7 +6,8 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from alembic.ddl.postgresql import PostgresqlImpl
+from sqlalchemy import String, pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
@@ -19,6 +20,17 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+
+
+class UserProductPostgresImpl(PostgresqlImpl):
+    """Widen ``alembic_version``: its default 32 characters cannot hold our IDs."""
+
+    __dialect__ = "postgresql"
+
+    def version_table_impl(self, **kwargs):
+        table = super().version_table_impl(**kwargs)
+        table.c.version_num.type = String(128)
+        return table
 
 
 def run_migrations_offline() -> None:

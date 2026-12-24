@@ -8,6 +8,7 @@ import json
 import re
 from datetime import datetime, date, timedelta
 from pathlib import Path
+from remote_job_core.paths import PROJECT_ROOT
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -18,10 +19,6 @@ load_dotenv()
 
 import sys
 from pathlib import Path
-# Ensure project root is on sys.path for tools/ imports
-_PROJECT_ROOT = Path(__file__).resolve().parents[4]
-if str(_PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(_PROJECT_ROOT))
 
 from remote_job_core.pipeline.scrapers.scrapper import is_allowed_location
 from tools.sheet_writer import append_rows, get_all_rows, get_sheet, get_or_create_worksheet
@@ -65,7 +62,7 @@ cv_path = os.getenv("CV_PATH", "").strip()
 if cv_path:
     resolved_cv_path = Path(cv_path)
     if not resolved_cv_path.is_absolute():
-        resolved_cv_path = Path(__file__).resolve().parents[1] / resolved_cv_path
+        resolved_cv_path = PROJECT_ROOT / resolved_cv_path
     if resolved_cv_path.exists():
         try:
             CV_PROFILE = parse_cv(str(resolved_cv_path))

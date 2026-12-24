@@ -327,7 +327,7 @@ def test_the_scan_actually_finds_sinks():
             # asserts below and the report printer use forward slashes; on
             # Windows os.path.relpath yields backslashes otherwise).
             found[os.path.relpath(path, REPO).replace("\\", "/")] = len(sinks)
-    assert "agents/auto_applier.py" in found, f"sinks not detected: {found}"
+    assert "packages/core/src/remote_job_core/apply/auto_applier.py" in found, f"sinks not detected: {found}"
     assert "tools/playwright_scraper.py" in found, f"sinks not detected: {found}"
     assert "tools/submit_recon.py" in found, f"sinks not detected: {found}"
     assert sum(found.values()) >= 12, f"only {sum(found.values())} sinks found: {found}"
@@ -335,7 +335,7 @@ def test_the_scan_actually_finds_sinks():
 
 def test_guard_module_is_the_single_source_of_the_rule():
     """No sink file may reimplement a weaker local check."""
-    for rel in ("agents/auto_applier.py", "tools/playwright_scraper.py", "tools/submit_recon.py"):
+    for rel in ("packages/core/src/remote_job_core/apply/auto_applier.py", "tools/playwright_scraper.py", "tools/submit_recon.py"):
         with open(os.path.join(REPO, rel), encoding="utf-8") as fh:
             src = fh.read()
         assert "url_guard" in src, f"{rel} navigates without importing tools.url_guard"

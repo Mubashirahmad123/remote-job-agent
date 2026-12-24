@@ -352,7 +352,7 @@ class MaterialRecord(Base):
 
 
 class UserCV(Base):
-    """User-uploaded CV metadata; file content stored in OCI Object Storage."""
+    """User-uploaded CV metadata and text; the file itself lives in ``cv_files`` storage."""
 
     __tablename__ = "user_cvs"
     __table_args__ = (
@@ -370,7 +370,7 @@ class UserCV(Base):
     )
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     object_storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
-    content_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(128), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="uploaded")
     tags_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")

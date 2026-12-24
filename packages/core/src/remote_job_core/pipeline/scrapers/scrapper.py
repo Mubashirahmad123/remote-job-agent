@@ -4,6 +4,7 @@ import json
 import re
 import datetime
 from pathlib import Path
+from remote_job_core.paths import PROJECT_ROOT
 from dateutil import parser as date_parser
 import time
 import random
@@ -30,7 +31,7 @@ except ImportError:
 
 # ---- Detail page cache for truncated summaries ----
 try:
-    from remote_job_core.pipeline.detail_cache import DetailCache
+    from tools.detail_cache import DetailCache
     _detail_cache = DetailCache()
     print("detail cache is available")
 except ImportError:
@@ -2602,7 +2603,7 @@ def _run_optional_scraper(label, scrape_func, jobs, working_scrapers, failed_scr
 # processes (each run is a fresh interpreter) in cache/board_health.json;
 # cache/ is gitignored so this never reaches git.
 
-BOARD_HEALTH_PATH = Path(__file__).resolve().parents[1] / "cache" / "board_health.json"
+BOARD_HEALTH_PATH = PROJECT_ROOT / "cache" / "board_health.json"
 BREAKER_FAIL_THRESHOLD = 3
 BREAKER_COOLDOWN_RUNS = 5
 

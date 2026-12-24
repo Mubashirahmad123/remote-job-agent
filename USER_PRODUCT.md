@@ -430,8 +430,17 @@ deliberately not yet a deployable public product:
   skipped (as observed in current session). Local validation remains an
   environment configuration gap.
 
+- `/api/user/v1/cv` uploads, lists and deletes workspace-owned PDF/DOCX CVs.
+  Text is extracted locally, with no LLM call and no shared parser cache. A file
+  is kept only if text can be read from it. `user_cvs` (migration `0007`) holds
+  metadata and extracted text under forced RLS. Files are stored on local disk
+  under `USER_CV_DIR`, separate from the personal agent's `CV_DIR`; Object
+  Storage is not implemented. Uploaded CVs are not yet parsed into a profile or
+  used for matching, there is no active-CV selection, and uploads have no
+  rate limit or per-workspace storage quota.
+
 Still intentionally absent: scheduled/durable workspace scraping, external
-material providers, CV upload/parsing, Object Storage, and scheduled workspace
+material providers, structured CV parsing, Object Storage, and scheduled workspace
 discovery/dispatch for background delivery. The password-reset API exists, but
 cannot be used until email delivery is configured. CV, auto-apply, and tracker
 UI/workflows remain separate future steps. None of the legacy personal-agent

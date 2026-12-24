@@ -148,8 +148,6 @@
     if (!file) return null;
     clearCvStatus();
     showCvStatus('Uploading CV...', 'info');
-    var formData = new FormData();
-    formData.append('file', file);
     try {
       var response = await fetch('/api/user/v1/cv/upload?filename=' + encodeURIComponent(file.name), {
         method: 'POST',
