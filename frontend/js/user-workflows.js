@@ -23,6 +23,12 @@
     already_applied: 'You marked this job as applied, so nothing was sent.',
     unsafe_url: 'This link is not safe to open.'
   };
+  var LETTERS = {
+    letter_unsupported: 'The AI cover letter was not used because it states something your CV does not show. See the draft in CV & Resume Studio.',
+    letter_key: 'No AI cover letter was written because your AI key is missing, was rejected or needs credit. Check it in Settings.',
+    letter_quota: 'No AI cover letter was written because your AI provider quota is used up.',
+    letter_failed: 'No AI cover letter was written because your AI provider did not return a usable one.'
+  };
   var LABELS = {queued: 'Waiting', running: 'Filling the form', submitting: 'Sending', submitted: 'Sent', needs_user: 'Needs you', failed: 'Not sent', unconfirmed: 'Not confirmed', cancelled: 'Cancelled'};
   var jobs = [];
   var settings = null;
@@ -189,6 +195,14 @@
       var details = make('details', 'ud-match');
       details.appendChild(make('summary', 'ud-match-title', draft.title));
       var content = make('div', 'ud-draft');
+      if (draft.match_id && !draft.warnings) {
+        content.appendChild(make('p', 'ud-status', 'This draft was not checked against a CV. Choose an active CV first.'));
+      } else if (draft.warnings && draft.warnings.length) {
+        content.appendChild(make('p', 'ud-status', 'Check these before you use this draft:'));
+        var checks = make('ul');
+        draft.warnings.forEach(function (item) { checks.appendChild(make('li', '', item.message + ' Draft: “' + item.quote + '”')); });
+        content.appendChild(checks);
+      }
       content.appendChild(make('pre', '', draft.content));
       content.appendChild(button('Copy text', 'Copy ' + draft.title, async function () {
         try {
@@ -337,6 +351,7 @@
       ? 'It may have been sent. Check your email or the job page before applying again.'
       : REASONS[attempt.reason_code] || (attempt.status === 'failed' ? 'Something went wrong before it was sent.' : '');
     if (reason) main.appendChild(make('p', '', reason));
+    if (LETTERS[attempt.letter_code]) main.appendChild(make('p', '', LETTERS[attempt.letter_code]));
     row.appendChild(main);
     var actions = make('div', 'ud-row-actions');
     var badge = make('span', 'ud-badge', LABELS[attempt.status] || attempt.status);

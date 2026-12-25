@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.errors import failure
 from api.ratelimit import RateLimiter
-from api.user_product.apply_service import active_cv, material_context
+from api.user_product.apply_service import active_cv, candidate_facts, material_context
 from api.user_product.auth import SessionIdentity
 from api.user_product.database import UserDatabase
 from api.user_product.deps import get_user_database, require_user_identity
+from api.user_product.draft_check import Facts, unsupported_claims
 from api.user_product.llm import MaterialGenerator, ProviderError, workspace_provider
+from api.user_product.models import JobObservation, MatchEvidence
 from api.user_product.records import WorkspaceRecordsRepository
 from api.user_product.schemas import (
     GenerateMaterialRequest,
@@ -30,15 +35,45 @@ router = APIRouter(
 _generation_limiter = RateLimiter(limit=30, window_seconds=3600)
 
 
-def _material_payload(record: Any) -> dict:
-    return {
+async def _material_payloads(session: AsyncSession, workspace_id: str, records: list[Any]) -> list[dict]:
+    """Describe materials, each checked against the CV and profile as they are now.
+
+    ``warnings`` is null when nothing was checked: no active CV, or no job.
+    """
+    cv_text, profile = await candidate_facts(session, workspace_id)
+    rows = await session.execute(
+        select(MatchEvidence.id, JobObservation.title, JobObservation.company, JobObservation.description)
+        .join(JobObservation, JobObservation.id == MatchEvidence.job_id)
+        .where(
+            MatchEvidence.workspace_id == workspace_id,
+            JobObservation.workspace_id == workspace_id,
+            MatchEvidence.id.in_({record.match_id for record in records if record.match_id}),
+        )
+    )
+    jobs = {row.id: {"title": row.title, "company": row.company, "description": row.description} for row in rows}
+    checked = [
+        (record.content, jobs[record.match_id], record.kind) if cv_text and record.match_id in jobs else None
+        for record in records
+    ]
+
+    def check() -> list[list[dict] | None]:
+        cv = Facts(cv_text or "")
+        return [
+            unsupported_claims(item[0], cv, job=item[1], profile=profile, kind=item[2]) if item else None
+            for item in checked
+        ]
+
+    # Up to 100 drafts: keep this off the event loop.
+    warnings = await asyncio.to_thread(check)
+    return [{
         "id": record.id,
         "kind": record.kind,
         "title": record.title,
         "content": record.content,
         "match_id": record.match_id,
         "created_at": record.created_at,
-    }
+        "warnings": found,
+    } for record, found in zip(records, warnings)]
 
 
 @router.get("")
@@ -50,7 +85,7 @@ async def list_materials(
         records = await WorkspaceRecordsRepository(
             session, identity.workspace_id
         ).materials()
-    return {"data": [_material_payload(record) for record in records]}
+        return {"data": await _material_payloads(session, identity.workspace_id, records)}
 
 
 @router.get("/{material_id}")
@@ -65,7 +100,7 @@ async def get_material(
         ).material(material_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Material not found")
-        payload = _material_payload(record)
+        payload, = await _material_payloads(session, identity.workspace_id, [record])
     return {"data": payload}
 
 
@@ -86,7 +121,7 @@ async def create_material(
             content=body.content,
             match_id=body.match_id,
         )
-        payload = _material_payload(record)
+        payload, = await _material_payloads(session, identity.workspace_id, [record])
     return {"data": payload}
 
 
@@ -153,5 +188,5 @@ async def generate_material(
             content=validated.content,
             match_id=validated.match_id,
         )
-        payload = _material_payload(record)
+        payload, = await _material_payloads(session, identity.workspace_id, [record])
     return {"data": payload}

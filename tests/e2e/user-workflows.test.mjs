@@ -136,6 +136,35 @@ test('every control in the new sections has a name', async () => {
   page.close();
 });
 
+test('a draft shows what to check, and stays readable', async () => {
+  const draft = (id, warnings) => ({ id, title: `Draft ${id}`, content: `Text ${id}`, match_id: 'm1', warnings });
+  const page = boot({ '/materials': [
+    draft('d1', [{ type: 'skill', message: 'Kubernetes is not in your CV <b>x</b>', quote: 'I use <i>Kubernetes</i>.' }]),
+    draft('d2', []), draft('d3', null),
+  ] });
+  await waitFor(() => page.$('draftList').children.length === 3);
+  const [flagged, clean, unchecked] = page.$('draftList').children;
+  assert.match(flagged.textContent, /Check these before you use this draft:/);
+  assert.match(flagged.textContent, /Kubernetes is not in your CV <b>x<\/b>/);
+  assert.match(flagged.textContent, /I use <i>Kubernetes<\/i>\./);
+  assert.equal(flagged.querySelector('b, i'), null, 'draft text is never parsed as HTML');
+  assert.equal(flagged.querySelector('pre').textContent, 'Text d1');
+  assert.doesNotMatch(clean.textContent, /Check these|not checked/);
+  assert.match(unchecked.textContent, /not checked/);
+  page.close();
+});
+
+test('an application says why its cover letter was not used', async () => {
+  const attempt = (id, letter_code) => ({ id, job_id: id, title: 'T', company: 'C', url: JOB.url, status: 'submitted', reason_code: null, letter_code, questions: [] });
+  const page = boot({ '/auto-apply': apply({ attempts: [attempt('a1', 'letter_unsupported'), attempt('a2', 'letter_key'), attempt('a3', null)] }) });
+  await waitFor(() => page.$('attemptsList').children.length === 3);
+  const [unsupported, key, fine] = page.$('attemptsList').children;
+  assert.match(unsupported.textContent, /cover letter was not used.*your CV/);
+  assert.match(key.textContent, /AI key/);
+  assert.doesNotMatch(fine.textContent, /cover letter/);
+  page.close();
+});
+
 async function bootSettings(answer) {
   const dom = new JSDOM(read('user-settings.html'), {
     url: 'https://app.example.test/user-settings.html', runScripts: 'outside-only',

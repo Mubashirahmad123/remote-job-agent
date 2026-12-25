@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from api.user_product.apply_browser import question_key
 from api.user_product.apply_service import (
-    applied_postings, automation, missing_setup, sent_today,
+    applied_postings, automation, missing_setup, sent_today, split_reason,
 )
 from api.user_product.ats import detect_platform, posting_key
 from api.user_product.auth import SessionIdentity
@@ -34,10 +34,12 @@ def server_enabled() -> bool:
 
 
 def _attempt(record: ApplyAttempt, job: JobObservation) -> dict:
+    reason_code, letter_code = split_reason(record.reason_code)
     return {
         "id": record.id, "job_id": job.id, "title": job.title, "company": job.company,
         "url": job.url, "platform": detect_platform(job.url), "status": record.status,
-        "reason_code": record.reason_code, "questions": json.loads(record.questions_json),
+        "reason_code": reason_code, "letter_code": letter_code,
+        "questions": json.loads(record.questions_json),
         "submitted_at": record.clicked_at, "updated_at": record.updated_at,
     }
 

@@ -350,6 +350,113 @@ def test_material_uses_only_this_users_key_and_cv(world, monkeypatch):
     assert generate().status_code == 409 and len(seen) == 1
 
 
+# ---- drafts are checked against the CV ------------------------------------
+
+BAD_LETTER = "Dear Acme, I have used Kubernetes for 9 years."
+GOOD_LETTER = "Dear Acme, I write Python."
+
+
+def _send_with(world, monkeypatch, answer):
+    """Run one attempt with the user's key; ``answer`` is the AI's text or error."""
+    asked, calls = [], []
+
+    def post(self, system, user):
+        asked.append(1)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def submit(url, *, before_click, **kwargs):
+        calls.append(kwargs)
+        return ApplyResult("submitted" if before_click() else "failed", None)
+
+    monkeypatch.setattr(llm.ProviderClient, "_post", post)
+
+    async def turn():
+        space = world.spaces["a"]
+        async with world.database.transaction(space) as session:
+            await apply_service.queue_matches(session, space)
+        return await apply_service.run_next_attempt(world.database, world.custody, space, submit=submit)
+
+    assert asyncio.run(turn()) == "submitted"
+    return calls[0]["cover_letter"], len(asked)
+
+
+def _save_letter(world, match_id, content):
+    saved = world.clients["a"].post("/api/user/v1/materials", json={
+        "kind": "cover_letter", "title": "Letter", "content": content, "match_id": match_id})
+    assert saved.status_code == 201
+
+
+def test_drafts_carry_their_warnings(world, monkeypatch):
+    _, match_id = world.add_job()
+    _save_key(world)
+    monkeypatch.setattr(llm.ProviderClient, "_post", lambda *a: BAD_LETTER)
+    client = world.clients["a"]
+    made = client.post("/api/user/v1/materials/generate", json={"kind": "cover_letter", "match_id": match_id})
+    assert made.status_code == 201
+    draft = made.json()["data"]
+    assert draft["content"] == BAD_LETTER
+    assert [item["type"] for item in draft["warnings"]] == ["experience", "skill"]
+    assert client.get("/api/user/v1/materials").json()["data"][0]["warnings"] == draft["warnings"]
+    assert client.get(f"/api/user/v1/materials/{draft['id']}").json()["data"]["warnings"] == draft["warnings"]
+    # Without a CV nothing was checked, which is not the same as "no warnings".
+    client.delete(f"/api/user/v1/cv/{_cvs(world, 'a')[0]['id']}")
+    assert client.get("/api/user/v1/materials").json()["data"][0]["warnings"] is None
+
+
+def test_auto_apply_never_sends_a_letter_with_unsupported_claims(world, monkeypatch, capsys):
+    world.add_job()
+    world.enable()
+    _save_key(world)
+    assert _send_with(world, monkeypatch, BAD_LETTER) == ("", 1)
+    attempt = _attempts(world)[0]
+    assert (attempt["status"], attempt["reason_code"], attempt["letter_code"]) == (
+        "submitted", None, "letter_unsupported")
+    # The user can still read the unused letter, and see why.
+    assert world.clients["a"].get("/api/user/v1/materials").json()["data"][0]["warnings"]
+    assert "Kubernetes" not in "".join(capsys.readouterr())
+
+
+def test_auto_apply_checks_a_stored_letter_too(world, monkeypatch):
+    _, match_id = world.add_job()
+    world.enable()
+    _save_key(world)
+    _save_letter(world, match_id, BAD_LETTER)
+    assert _send_with(world, monkeypatch, GOOD_LETTER) == ("", 0)
+    assert _attempts(world)[0]["letter_code"] == "letter_unsupported"
+
+
+def test_auto_apply_sends_a_supported_letter(world, monkeypatch):
+    world.add_job()
+    world.enable()
+    _save_key(world)
+    assert _send_with(world, monkeypatch, GOOD_LETTER) == (GOOD_LETTER, 1)
+    assert _attempts(world)[0]["letter_code"] is None
+
+
+@pytest.mark.parametrize(("status_code", "code"), [
+    (409, "letter_key"), (429, "letter_quota"), (502, "letter_failed")])
+def test_a_provider_failure_is_visible_on_the_attempt(world, monkeypatch, status_code, code):
+    world.add_job()
+    world.enable()
+    _save_key(world)
+    assert _send_with(world, monkeypatch, llm.ProviderError("x", status_code=status_code)) == ("", 1)
+    assert _attempts(world)[0]["letter_code"] == code
+
+
+def test_a_stopped_attempt_keeps_both_reasons(world):
+    _, match_id = world.add_job()
+    world.enable()
+    _save_letter(world, match_id, BAD_LETTER)
+    question = {"label": "Cover letter*", "type": "textarea", "options": []}
+    world.work(ApplyResult("needs_user", "questions", [question]), click=False)
+    attempt = _attempts(world)[0]
+    assert (attempt["reason_code"], attempt["letter_code"]) == ("questions", "letter_unsupported")
+    world.clients["a"].post(f"{AUTO}/attempts/{attempt['id']}/retry", json={"answers": {"Cover letter*": "Hi"}})
+    assert _attempts(world)[0]["letter_code"] is None
+
+
 def test_key_is_encrypted_and_bound_to_its_workspace(world):
     _save_key(world)
 

@@ -21,6 +21,7 @@ from api.user_product import cv_files
 from api.user_product.apply_browser import ApplyResult, submit_application
 from api.user_product.ats import detect_platform, posting_key
 from api.user_product.database import UserDatabase
+from api.user_product.draft_check import unsupported_claims
 from api.user_product.llm import MaterialGenerator, ProviderError, workspace_provider
 from api.user_product.models import (
     ApplyAttempt,
@@ -33,6 +34,7 @@ from api.user_product.models import (
     WorkspaceAutomation,
     utc_now,
 )
+from api.user_product.profiles import WorkspaceProfileRepository
 from api.user_product.secrets import SecretCustody
 
 _LEASE = timedelta(minutes=10)
@@ -56,6 +58,13 @@ async def active_cv(session: AsyncSession, workspace_id: str) -> UserCV | None:
     return await session.scalar(
         select(UserCV).where(UserCV.workspace_id == workspace_id, UserCV.is_active)
     )
+
+
+async def candidate_facts(session: AsyncSession, workspace_id: str) -> tuple[str | None, dict[str, Any]]:
+    """What a draft may state now: the active CV's text, if any, and the newest profile."""
+    cv = await active_cv(session, workspace_id)
+    profile = await WorkspaceProfileRepository(session, workspace_id).latest()
+    return (cv.extracted_text or None) if cv else None, json.loads(profile.policy_json) if profile else {}
 
 
 async def missing_setup(session: AsyncSession, workspace_id: str, applicant: dict[str, str]) -> list[str]:
@@ -285,6 +294,7 @@ async def _claim(database: UserDatabase, workspace_id: str) -> dict[str, Any] | 
             .order_by(MaterialRecord.created_at.desc())
             .limit(1)
         )
+        cv_text, profile = await candidate_facts(session, workspace_id)
         attempt.status = "running"
         attempt.reason_code = None
         attempt.tries += 1
@@ -294,7 +304,8 @@ async def _claim(database: UserDatabase, workspace_id: str) -> dict[str, Any] | 
         return {
             "id": attempt.id, "claim_id": attempt.claim_id, "job_id": job.id, "url": job.url or "",
             "applicant": applicant, "answers": json.loads(settings.answers_json),
-            "cv_key": cv.object_storage_key, "cv_name": cv.filename, "cv_text": cv.extracted_text or "",
+            "cv_key": cv.object_storage_key, "cv_name": cv.filename, "cv_text": cv_text or "",
+            "profile": profile, "job": {"title": job.title, "company": job.company, "description": job.description},
             "cover_letter": letter or "", "match_id": match.id if match else None,
             "context": await material_context(session, workspace_id, match) if match else None,
         }
@@ -335,7 +346,8 @@ async def _finish(database: UserDatabase, workspace_id: str, work: dict[str, Any
                 ApplyAttempt.claim_id == work["claim_id"],
             )
             .values(
-                status=result.status, reason_code=result.reason,
+                status=result.status,
+                reason_code="+".join(filter(None, (result.reason, work.get("letter_code")))) or None,
                 questions_json=json.dumps(result.questions), lease_expires_at=None,
             )
         )
@@ -364,17 +376,43 @@ async def set_stage(
     return record
 
 
-async def _write_cover_letter(database, custody, workspace_id, work) -> str:
-    """Generate with the user's own key; without one the form decides if it is needed."""
-    if work["cover_letter"] or custody is None or work["context"] is None:
-        return work["cover_letter"]
-    try:
-        client = await workspace_provider(database, custody, workspace_id)
-        letter = await MaterialGenerator(client, work["cv_text"]).generate_material(
-            kind="cover_letter", **work["context"]
-        )
-    except ProviderError:
-        return ""
+def split_reason(stored: str | None) -> tuple[str | None, str | None]:
+    """Return why an attempt stopped, and why its cover letter was not used.
+
+    Both share one column, as in ``questions+letter_key``.
+    """
+    codes = (stored or "").split("+")
+    letter = next((code for code in codes if code.startswith("letter_")), None)
+    return next((code for code in codes if code and code != letter), None), letter
+
+
+async def _write_cover_letter(database, custody, workspace_id, work) -> tuple[str, str | None]:
+    """Return a letter that may be sent unread, or no letter and the reason.
+
+    Without one the form decides if it is needed. A stored letter is checked too:
+    it may be an earlier one that was refused, or written before the CV changed.
+    """
+    letter = work["cover_letter"]
+    if not letter:
+        if custody is None or work["context"] is None:
+            return "", None
+        try:
+            letter = await _generate_cover_letter(database, custody, workspace_id, work)
+        except ProviderError as exc:
+            return "", {409: "letter_key", 429: "letter_quota"}.get(exc.status_code, "letter_failed")
+    if unsupported_claims(
+        letter, work["cv_text"], job=work["job"], profile=work["profile"], kind="cover_letter"
+    ):
+        return "", "letter_unsupported"
+    return letter, None
+
+
+async def _generate_cover_letter(database, custody, workspace_id, work) -> str:
+    """Write a letter with the user's own key and keep it for the user to read."""
+    client = await workspace_provider(database, custody, workspace_id)
+    letter = await MaterialGenerator(client, work["cv_text"]).generate_material(
+        kind="cover_letter", **work["context"]
+    )
     async with database.transaction(workspace_id) as session:
         session.add(MaterialRecord(
             workspace_id=workspace_id, kind="cover_letter", title=letter["title"],
@@ -395,7 +433,9 @@ async def run_next_attempt(
     if work is None:
         return None
     try:
-        cover_letter = await _write_cover_letter(database, custody, workspace_id, work)
+        cover_letter, work["letter_code"] = await _write_cover_letter(
+            database, custody, workspace_id, work
+        )
         loop = asyncio.get_running_loop()
 
         def before_click() -> bool:
