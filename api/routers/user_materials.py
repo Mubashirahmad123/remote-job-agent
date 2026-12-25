@@ -67,12 +67,12 @@ async def _load(session: AsyncSession, workspace_id: str, records: list[Any]) ->
     }
 
 
-async def _payloads(loaded: dict[str, Any]) -> list[dict]:
+async def _payloads(workspace_id: str, loaded: dict[str, Any]) -> list[dict]:
     """Describe materials, each checked against the CV and profile as they are now.
 
-    ``warnings`` is null when nothing was checked: no active CV, or no job.
+    ``warnings`` is null when nothing was checked: no active CV or job, or no time left.
     """
-    warnings = await check_off_loop(loaded["drafts"], loaded["cv_text"], loaded["profile"])
+    warnings = await check_off_loop(workspace_id, loaded["drafts"], loaded["cv_text"], loaded["profile"])
     return [{**material, "warnings": found} for material, found in zip(loaded["materials"], warnings)]
 
 
@@ -86,7 +86,7 @@ async def list_materials(
             session, identity.workspace_id
         ).materials()
         loaded = await _load(session, identity.workspace_id, records)
-    return {"data": await _payloads(loaded)}
+    return {"data": await _payloads(identity.workspace_id, loaded)}
 
 
 @router.get("/{material_id}")
@@ -102,7 +102,7 @@ async def get_material(
         if record is None:
             raise HTTPException(status_code=404, detail="Material not found")
         loaded = await _load(session, identity.workspace_id, [record])
-    payload, = await _payloads(loaded)
+    payload, = await _payloads(identity.workspace_id, loaded)
     return {"data": payload}
 
 
@@ -166,7 +166,7 @@ async def create_material(
             match_id=body.match_id,
         )
         loaded = await _load(session, identity.workspace_id, [record])
-    payload, = await _payloads(loaded)
+    payload, = await _payloads(identity.workspace_id, loaded)
     return {"data": payload}
 
 
@@ -234,5 +234,5 @@ async def generate_material(
             match_id=validated.match_id,
         )
         loaded = await _load(session, identity.workspace_id, [record])
-    payload, = await _payloads(loaded)
+    payload, = await _payloads(identity.workspace_id, loaded)
     return {"data": payload}

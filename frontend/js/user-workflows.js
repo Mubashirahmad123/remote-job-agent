@@ -211,7 +211,7 @@
       details.appendChild(make('summary', 'ud-match-title', draft.title));
       var content = make('div', 'ud-draft');
       if (draft.match_id && !draft.warnings) {
-        content.appendChild(make('p', 'ud-status', 'This draft was not checked against your CV, so read it carefully. A check needs an active CV and a draft of normal length.'));
+        content.appendChild(make('p', 'ud-status', 'This draft was not checked against your CV, so read it carefully. A check needs an active CV and a draft of normal length, and it stops if it takes too long.'));
       } else if (draft.warnings && draft.warnings.length) {
         content.appendChild(make('p', 'ud-status', 'Check these before you use this draft:'));
         var checks = make('ul');

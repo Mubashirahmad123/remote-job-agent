@@ -365,7 +365,7 @@ test('a draft shows what to check, and stays readable', async () => {
   assert.equal(flagged.querySelector('pre').textContent, 'Text d1');
   assert.doesNotMatch(clean.textContent, /Check these|not checked/);
   assert.match(clean.textContent, /found nothing.*cannot prove every fact.*read the draft/i);
-  assert.match(unchecked.textContent, /not checked/);
+  assert.match(unchecked.textContent, /not checked.*active CV.*takes too long/);
   page.close();
 });
 

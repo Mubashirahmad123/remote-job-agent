@@ -531,6 +531,23 @@ def test_drafts_are_checked_after_the_database_is_released(world, monkeypatch):
     assert all(busy == 0 and name.startswith("user-draft-check") for busy, name in seen)
 
 
+def test_a_draft_that_breaks_the_check_is_still_saved_and_listed(world, monkeypatch):
+    _, match_id = world.add_job()
+    real = draft_check.unsupported_claims
+
+    def check(draft, *args, **kwargs):
+        if draft == "odd":
+            raise ValueError(draft)
+        return real(draft, *args, **kwargs)
+
+    monkeypatch.setattr(draft_check, "unsupported_claims", check)
+    _save_letter(world, match_id, "odd")
+    _save_letter(world, match_id, BAD_LETTER)
+    drafts = {item["content"]: item["warnings"]
+              for item in world.clients["a"].get("/api/user/v1/materials").json()["data"]}
+    assert drafts["odd"] is None and drafts[BAD_LETTER]
+
+
 def test_auto_apply_never_sends_a_letter_with_unsupported_claims(world, monkeypatch, capsys):
     world.add_job()
     world.enable()
