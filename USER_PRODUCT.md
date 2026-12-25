@@ -463,6 +463,12 @@ deliberately not yet a deployable public product:
   snapshots go only with their whole workspace. A test fails when a new table is
   not covered. Not removed: applications already sent, delivered email, server
   logs, database backups, and a key held in OCI Vault.
+- **Draft check** (`draft_check.py`): plain rules list claims in a draft that the
+  active CV and profile do not show. Without review, Auto-Apply sends no AI
+  letter that was flagged or not checked.
+- **Review before sending** (off by default): applications wait as
+  `awaiting_review`, and exactly the approved version is sent. `sent_json` keeps
+  what was on the form when submit was clicked.
 - **Still open?** (`job_checks.py`): the worker rechecks saved jobs on the four
   supported boards about once a day, for at most 60 seconds per turn. Auto-Apply
   and the daily email skip jobs known to be closed. Anything unclear is "unknown".

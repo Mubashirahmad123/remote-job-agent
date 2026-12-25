@@ -21,13 +21,13 @@ Size: S is under a day, M a few days, L weeks, for one developer.
 | # | Feature | Seen in | What we have today | Size | State |
 |---|---|---|---|---|---|
 | 1 | Skill gap: matched and missing skills per job | career-ops, Resume-Matcher, Jobright, Jobscan | matched and missing skills on each evaluated job | M | done |
-| 2 | Check that a draft adds nothing missing from the CV | ai-job-apply, ApplyPilot | an instruction to the AI, and a check for blanks | M | next |
+| 2 | Check that a draft adds nothing missing from the CV | ai-job-apply, ApplyPilot | each draft lists claims the CV does not show | M | done; not tried on real AI letters |
 | 3 | Follow-up reminders | career-ops, Resume-Matcher, ai-job-apply | a reminder after 7 quiet days | S | done |
-| 4 | Review before sending, and a record of what was sent | career-ops, Simplify, Huntr | automatic sending only | M | planned |
+| 4 | Review before sending, and a record of what was sent | career-ops, Simplify, Huntr | opt-in review, and a record of each application | M | done |
 | 5 | "Still open?", old and reposted job warnings | AIHawk, JobNavigator, career-ops | a daily check and the age of old jobs; no repost warning yet | M | mostly done |
 | 6 | Email with new matches | JobNavigator, Jobright | an opt-in daily email with a stop link | M | done |
-| 7 | Tailored CV as PDF, attached after approval | Resume-Matcher, ai-job-apply | plain text; the uploaded CV is sent | M | after 2 and 4 |
-| 8 | CV readability and keyword report | Resume-Matcher, Jobscan | none | M | after 1 |
+| 7 | Tailored CV as PDF, attached after approval | Resume-Matcher, ai-job-apply | plain text; the uploaded CV is sent | M | next |
+| 8 | CV readability and keyword report | Resume-Matcher, Jobscan | none | M | next |
 | 9 | Interview rounds, contacts, calendar file | jobsync, career-ops | one stage and notes | M | later |
 | 10 | More company boards | JobNavigator | Teamtailor added. Recruitee needs a token from each company, and SmartRecruiters' rules forbid this use | S | done, search only |
 | 11 | Response rate by source and role | career-ops | none | S | needs real applications |

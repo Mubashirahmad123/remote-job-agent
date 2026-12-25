@@ -73,7 +73,7 @@ jobs:
           USER_PRODUCT_TEST_ADMIN_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/user_product_test
         run: |
           python -m alembic -c alembic-user.ini upgrade head
-          python -m pytest tests/test_user_product_postgres.py tests/test_user_product_account_api.py tests/test_user_product_review_before_send.py -q -rs
+          python -m pytest tests/test_user_product_postgres.py tests/test_user_product_account_api.py tests/test_user_product_review_before_send.py tests/test_user_product_match_digest.py tests/test_user_product_job_checks.py -q -rs
 
       - name: Verify the lock file matches requirements.txt
         run: |

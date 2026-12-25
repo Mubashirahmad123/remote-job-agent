@@ -602,6 +602,21 @@ def test_a_letter_given_when_the_form_asks_is_used_for_that_application(world, l
     assert outcome == "submitted" and calls[0]["cover_letter"] == "Asked for"
 
 
+def test_a_letter_typed_for_one_employer_never_reaches_another(world):
+    world.add_job()
+    world.enable()
+    world.work(ApplyResult("needs_user", "questions", [COVER_QUESTION]), click=False)
+    world.clients["a"].post(_path(_attempts(world)[0], "retry"), json={
+        "answers": {"Cover letter*": BAD_LETTER, "Notice": "30 days"}})
+    assert world.clients["a"].get(AUTO).json()["data"]["answers"] == {"notice": "30 days"}
+    # The user's own words are sent as typed; the draft check is for unread AI letters.
+    outcome, calls = world.work()
+    assert (outcome, calls[0]["cover_letter"]) == ("submitted", BAD_LETTER)
+    world.add_job(url="https://boards.greenhouse.io/other/jobs/99")
+    calls = world.work()[1]
+    assert calls[0]["cover_letter"] == "" and calls[0]["answers"] == {"notice": "30 days"}
+
+
 def test_a_yes_no_answer_about_a_letter_does_not_become_the_letter(world):
     attempt = _await_review(world)
     assert _approve(world, attempt).status_code == 202

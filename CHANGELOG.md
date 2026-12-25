@@ -2,7 +2,7 @@
 
 ## 2026-12-25 — user product: features from `FEATURE_IDEAS.md`
 
-Run `python setup_user_db.py` again (migrations `0011` and `0012`), then restart
+Run `python setup_user_db.py` again (migrations `0011` to `0013`), then restart
 the API and the worker.
 
 - Each evaluated job shows the skills from your profile it asks for, and the ones
@@ -14,6 +14,15 @@ the API and the worker.
   check or a missing company board never closes a job.
 - Opt-in daily email with new matches, off by default, with a link that stops it.
 - Download any draft as PDF or Word.
+- AI drafts are checked against your CV and profile: skills, numbers, dates,
+  employers, degrees, certificates, clearances and languages it does not show are
+  listed. Plain rules, no AI call; it cannot prove a draft true. Without review,
+  Auto-Apply never sends an AI letter that was flagged or could not be checked.
+- "Ask me before sending each application" (off by default): see the CV, details,
+  answers, letter and warnings, then approve or skip. Exactly the approved
+  version is sent. Every application keeps a record of what was filled in.
+- A cover letter typed when a form asks stays with that application. Before, it
+  was saved and could be sent to the next employer.
 - Teamtailor career pages can be searched. Applying there stays manual.
 - Sign-in: limits per address as well as per account, and one use per emailed
   link. A password reset also stops a sign-in already in progress. Sign-up and

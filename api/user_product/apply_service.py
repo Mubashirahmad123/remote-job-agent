@@ -460,6 +460,7 @@ async def _claim(database: UserDatabase, workspace_id: str) -> dict[str, Any] | 
             return None
         match, letter = await review_material(session, workspace_id, attempt.job_id)
         approved = json.loads(attempt.approved_json) if attempt.approved_at is not None else None
+        typed = False  # the user wrote this letter when the form asked for one
         if approved is not None:
             applicant, answers, letter = (
                 approved["applicant"], approved["answers"], approved["cover_letter"])
@@ -467,7 +468,8 @@ async def _claim(database: UserDatabase, workspace_id: str) -> dict[str, Any] | 
         else:
             applicant, answers = json.loads(settings.applicant_json), json.loads(settings.answers_json)
             # A letter the user wrote for this very application comes first.
-            letter = json.loads(attempt.approved_json).get("cover_letter") or letter
+            own = json.loads(attempt.approved_json)
+            letter, typed = own.get("cover_letter") or letter, own.get("typed", False)
             cv = await active_cv(session, workspace_id)
             if await missing_setup(session, workspace_id, applicant):
                 attempt.status, attempt.reason_code = "needs_user", "setup_incomplete"
@@ -481,7 +483,7 @@ async def _claim(database: UserDatabase, workspace_id: str) -> dict[str, Any] | 
         applicant["full_name"] = f"{applicant['first_name']} {applicant['last_name']}"
         return {
             "id": attempt.id, "claim_id": attempt.claim_id, "job_id": job.id, "url": job.url or "",
-            "applicant": applicant, "answers": answers, "approved": approved is not None,
+            "applicant": applicant, "answers": answers, "approved": approved is not None, "typed": typed,
             "cv_key": cv.object_storage_key, "cv_name": cv.filename, "cv_text": cv_text or "",
             "profile": profile, "job": draft_job(job),
             "cover_letter": letter, "match_id": match.id if match else None,
@@ -610,8 +612,8 @@ async def _generate_cover_letter(database, custody, workspace_id, work) -> str:
 
 async def _cover_letter(database, custody, workspace_id, work) -> tuple[str, str | None]:
     """The only caller of ``_write_cover_letter``, for sending and for reviews."""
-    if work.get("approved"):
-        # Sent as it was shown, even without a letter or with warnings: the user read them.
+    if work.get("approved") or work.get("typed"):
+        # Sent as it was shown or typed, even without a letter or with warnings.
         return work["cover_letter"], None
     return await _write_cover_letter(database, custody, workspace_id, work)
 

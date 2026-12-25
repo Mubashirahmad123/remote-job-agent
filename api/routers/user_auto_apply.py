@@ -361,7 +361,10 @@ async def answer_and_retry(
     identity: SessionIdentity = Depends(require_user_identity),
     database: UserDatabase = Depends(get_user_database),
 ) -> dict:
-    """Save answers for every future form, then queue this application again."""
+    """Save answers for every future form, then queue this application again.
+
+    A cover letter is written for one employer, so it stays with this application.
+    """
     async with database.transaction(identity.workspace_id) as session:
         record = await _owned(session, identity, attempt_id)
         if record.status not in ("needs_user", "failed", "cancelled") or split_reason(
@@ -370,16 +373,16 @@ async def answer_and_retry(
             raise HTTPException(status_code=409, detail="This application cannot be retried.")
         settings = await automation(session, identity.workspace_id)
         new = {question_key(label): text.strip() for label, text in body.answers.items() if text.strip()}
-        settings.answers_json = json.dumps(json.loads(settings.answers_json) | new)
-        # What the user has just given belongs to this application, approved or not.
-        # A letter written into the form's own letter field becomes its letter.
         kinds = {question_key(item["label"]): item["type"] for item in json.loads(record.questions_json)}
         letters = [key for key in new if asks_for_letter(key, kinds.get(key, ""))]
+        general = {key: text for key, text in new.items() if key not in letters}
+        settings.answers_json = json.dumps(json.loads(settings.answers_json) | general)
+        # What the user has just given belongs to this application, approved or not.
         own = json.loads(record.approved_json)
         if letters:
-            own["cover_letter"] = new[letters[0]]
+            own["cover_letter"], own["typed"] = new[letters[0]], True
         if record.approved_at is not None:
-            own["answers"] |= {key: text for key, text in new.items() if key not in letters}
+            own["answers"] |= general
         record.approved_json = json.dumps(own)
         review = settings.review_before_send and record.approved_at is None
         record.status, record.reason_code = "awaiting_review" if review else "queued", None
