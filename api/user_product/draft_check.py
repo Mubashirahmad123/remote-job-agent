@@ -724,7 +724,11 @@ Draft = tuple[str, dict[str, Any], str]  # content, job, kind
 
 def _check_all(drafts: list[Draft | None], cv_text: str, profile: dict[str, Any]) -> list[list[dict[str, str]] | None]:
     ends = monotonic() + _MAX_SECONDS
-    cv = Facts(cv_text)
+    try:
+        cv = Facts(cv_text)
+    except Exception as exc:
+        print(f"[user-draft-check] cv not read: {type(exc).__name__}", flush=True)
+        return [None] * len(drafts)
 
     def check(draft: Draft | None) -> list[dict[str, str]] | None:
         if not draft or len(draft[0]) > _MAX_CHARS or monotonic() >= ends:

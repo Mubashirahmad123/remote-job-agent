@@ -268,6 +268,15 @@ def test_one_request_cannot_hold_the_pool_for_long(monkeypatch):
     assert draft_check._check_all([long, draft], "I use Go.", {})[0] is None
 
 
+def test_a_cv_that_breaks_the_check_leaves_drafts_unchecked(monkeypatch, capsys):
+    def broken(text):
+        raise ValueError(text)
+
+    monkeypatch.setattr(draft_check, "Facts", broken)
+    assert draft_check._check_all([("I use Go.", {}, "cover_letter"), None], "PRIVATE CV", {}) == [None, None]
+    assert "PRIVATE" not in capsys.readouterr().out
+
+
 def test_the_confirmed_profile_supports_skills_and_experience():
     profile = {"confirmed_skills": ["kubernetes"], "experience_years": 8}
     assert flagged("I have 8 years with Kubernetes.") == ["experience", "skill"]
