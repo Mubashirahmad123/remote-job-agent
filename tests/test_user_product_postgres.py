@@ -19,13 +19,14 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from api.user_product.accounts import create_account_workspace
 from api.user_product.cv_files import CV_TYPES
-from api.user_product.database import UserDatabase
+from api.user_product.database import UserDatabase, UserDatabaseUnavailable
 from api.user_product.email_outbox import enqueue_lifecycle_email
 from api.user_product.integrations import WorkspaceIntegrationRepository
 from api.user_product.models import (
     ApplyAttempt,
     EvaluationRun,
     JobApplication,
+    JobCheck,
     JobObservation,
     LifecycleEmailOutbox,
     MatchEvidence,
@@ -62,10 +63,11 @@ def _automation_rows(workspace_id: str, job_id: str) -> list:
         WorkspaceAutomation(workspace_id=workspace_id, answers_json='{"private": "answer"}'),
         JobApplication(workspace_id=workspace_id, job_id=job_id, notes="private note"),
         ApplyAttempt(workspace_id=workspace_id, job_id=job_id, posting_key=job_id),
+        JobCheck(workspace_id=workspace_id, job_id=job_id, state="closed"),
     ]
 
 
-AUTOMATION_MODELS = (WorkspaceAutomation, JobApplication, ApplyAttempt)
+AUTOMATION_MODELS = (WorkspaceAutomation, JobApplication, ApplyAttempt, JobCheck)
 
 
 def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
@@ -97,7 +99,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     "ON profile_versions, workspace_integrations, lifecycle_email_outbox, "
                     "job_observations, evaluation_runs, match_evidence, material_records, "
                     "workspace_scrape_runs, user_cvs, workspace_automation, "
-                    "job_applications, apply_attempts TO "
+                    "job_applications, apply_attempts, job_checks TO "
                     + role_name
                 )
                 # Saving a profile version locks its workspace row (FOR UPDATE).
@@ -109,6 +111,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
             from api.user_product.database import UserDatabase as AdminDatabase
 
             admin_database = AdminDatabase(ADMIN_URL)
+            admin_database._role_checked = True  # admin logins are refused; this one only prepares rows
             try:
                 async with admin_database.transaction() as session:
                     _account_a, workspace_a = await create_account_workspace(
@@ -322,6 +325,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     (WorkspaceAutomation, {"auto_apply_enabled": True}),
                     (JobApplication, {"stage": "offer"}),
                     (ApplyAttempt, {"status": "cancelled"}),
+                    (JobCheck, {"state": "open"}),
                 ):
                     affected = await session.execute(
                         update(model).where(model.workspace_id == workspace_b.id).values(**values)
@@ -476,7 +480,9 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                             await session.flush()
 
             # A row in A's workspace cannot point at B's job either.
-            for model, extra in ((JobApplication, {}), (ApplyAttempt, {"posting_key": "other"})):
+            for model, extra in (
+                (JobApplication, {}), (ApplyAttempt, {"posting_key": "other"}), (JobCheck, {}),
+            ):
                 with pytest.raises(DBAPIError, match="foreign key"):
                     async with runtime_database.transaction(workspace_a.id) as session:
                         session.add(model(workspace_id=workspace_a.id, job_id=job_b.id, **extra))
@@ -624,7 +630,8 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                                   'user_cvs',
                                   'workspace_automation',
                                   'job_applications',
-                                  'apply_attempts'
+                                  'apply_attempts',
+                                  'job_checks'
                               )
                             """
                         )
@@ -643,6 +650,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     "workspace_automation",
                     "job_applications",
                     "apply_attempts",
+                    "job_checks",
                 }
                 assert all(row.relrowsecurity and row.relforcerowsecurity for row in policies)
                 assert all(row.table_owner != role_name for row in policies)
@@ -659,6 +667,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                             f"ALTER TABLE {table} DISABLE TRIGGER {table}_immutable"
                         )
                     for table in (
+                        "job_checks",
                         "apply_attempts",
                         "job_applications",
                         "material_records",
@@ -765,6 +774,32 @@ def test_signup_and_worker_run_with_a_restricted_role(monkeypatch):
                     await connection.execute(text(statement), {"email": email})
                 await connection.exec_driver_sql(f"DROP OWNED BY {role}")
                 await connection.exec_driver_sql(f"DROP ROLE {role}")
+            await admin.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("attributes", ["SUPERUSER", "NOSUPERUSER BYPASSRLS"])
+def test_a_login_that_ignores_row_security_is_refused(attributes):
+    role, password = f"up_open_{uuid.uuid4().hex}", uuid.uuid4().hex
+
+    async def scenario():
+        admin = create_async_engine(ADMIN_URL)
+        database = UserDatabase(
+            make_url(ADMIN_URL).set(username=role, password=password)
+            .render_as_string(hide_password=False))
+        try:
+            async with admin.begin() as connection:
+                await connection.exec_driver_sql(
+                    f"CREATE ROLE {role} LOGIN PASSWORD '{password}' {attributes}")
+            for _ in range(2):  # refused every time, not only at the first connection
+                with pytest.raises(UserDatabaseUnavailable, match="workspace isolation"):
+                    async with database.transaction():
+                        raise AssertionError("no query may run")
+        finally:
+            await database.dispose()
+            async with admin.begin() as connection:
+                await connection.exec_driver_sql(f"DROP ROLE IF EXISTS {role}")
             await admin.dispose()
 
     asyncio.run(scenario())

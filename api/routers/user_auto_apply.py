@@ -5,19 +5,21 @@ from __future__ import annotations
 import json
 import os
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from api.user_product.apply_browser import asks_for_letter, question_key
 from api.user_product import apply_service
 from api.user_product.apply_service import (
-    active_cv, applied_postings, automation, awaiting_review, letter_state, missing_details, missing_setup,
-    owned_cv, review_material, sent_today, still_matches,
+    active_cv, applied_postings, automation, awaiting_review, candidate_facts, draft_job, is_closed,
+    letter_state, missing_details, missing_setup, owned_cv, review_material, sent_today, split_reason,
+    still_matches,
 )
 from api.user_product.ats import detect_platform, posting_key
 from api.user_product.auth import SessionIdentity
 from api.user_product.database import UserDatabase
+from api.user_product.draft_check import check_off_loop
 from api.user_product.deps import get_user_database, require_user_identity
 from api.user_product.models import ApplyAttempt, JobObservation, utc_now
 from api.user_product.schemas import (
@@ -38,10 +40,12 @@ def server_enabled() -> bool:
 
 
 def _attempt(record: ApplyAttempt, job: JobObservation) -> dict:
+    reason_code, letter_code = split_reason(record.reason_code)
     return {
         "id": record.id, "job_id": job.id, "title": job.title, "company": job.company,
         "url": job.url, "platform": detect_platform(job.url), "status": record.status,
-        "reason_code": record.reason_code, "questions": json.loads(record.questions_json),
+        "reason_code": reason_code, "letter_code": letter_code,
+        "questions": json.loads(record.questions_json),
         "submitted_at": record.clicked_at, "has_sent_record": record.sent_json != "{}",
         "updated_at": record.updated_at,
     }
@@ -49,6 +53,7 @@ def _attempt(record: ApplyAttempt, job: JobObservation) -> dict:
 
 @router.get("")
 async def overview(
+    request: Request,
     identity: SessionIdentity = Depends(require_user_identity),
     database: UserDatabase = Depends(get_user_database),
 ) -> dict:
@@ -72,6 +77,8 @@ async def overview(
             "daily_scrape_enabled": settings.daily_scrape_enabled,
             "include_unknown": settings.include_unknown,
             "review_before_send": settings.review_before_send,
+            "match_digest_enabled": settings.match_digest_enabled,
+            "email_ready": getattr(request.app.state, "user_product_email_sender", None) is not None,
             "daily_limit": settings.daily_limit,
             "min_fit_score": settings.min_fit_score,
             "applicant": applicant,
@@ -107,6 +114,14 @@ async def save_settings(
                         detail="Confirm that Auto-Apply may send applications for you.",
                     )
                 settings.consented_at = utc_now()
+        if body.match_digest_enabled and not settings.match_digest_enabled:
+            if not identity.is_email_verified:
+                raise HTTPException(
+                    status_code=409, detail="Confirm your email address before turning on new-match emails."
+                )
+            settings.match_digest_since = utc_now()
+        if body.match_digest_enabled is not None:
+            settings.match_digest_enabled = body.match_digest_enabled
         settings.auto_apply_enabled = body.auto_apply_enabled
         settings.daily_scrape_enabled = body.daily_scrape_enabled
         settings.include_unknown = body.include_unknown
@@ -242,7 +257,8 @@ async def review_attempt(
         state = await letter_state(session, identity.workspace_id, record, match, letter)
         if state == "preparing" and not (server_enabled() and settings.auto_apply_enabled):
             state = "paused"  # the worker writes nothing until applications run again
-        return {"data": {
+        cv_text, profile = await candidate_facts(session, identity.workspace_id)
+        data = {
             **_attempt(record, job),
             "eligibility": match.eligibility if match else None,
             "eligibility_reasons": json.loads(match.eligibility_reasons_json) if match else [],
@@ -252,9 +268,13 @@ async def review_attempt(
             "applicant": json.loads(settings.applicant_json),
             "answers": _without_letters(json.loads(settings.answers_json)),
             "cover_letter": letter,
-            # ``warnings`` is where checks of the letter's text belong; none exist yet.
-            "letter": {"state": state, "warnings": []},
-        }}
+        }
+        draft = (letter, draft_job(job), "cover_letter") if letter and cv_text else None
+    # After the transaction: the check is slow and needs no database.
+    warnings, = await check_off_loop([draft], cv_text or "", profile)
+    # Null means a letter that was not checked, which is not the same as no warnings.
+    data["letter"] = {"state": state, "warnings": warnings if letter else []}
+    return {"data": data}
 
 
 @router.post("/attempts/{attempt_id}/approve", status_code=202)
@@ -278,6 +298,8 @@ async def approve_attempt(
             raise refuse("Switch Auto-Apply on first.")
         if record.posting_key in await applied_postings(session, identity.workspace_id):
             raise refuse("You marked this job as applied, so it will not be sent.")
+        if await is_closed(session, identity.workspace_id, record.job_id):
+            raise refuse("This job is closed, so it will not be sent. Skip it.")
         if not await still_matches(session, identity.workspace_id, settings, record):
             raise refuse("This job no longer matches your profile or settings. Skip it, or evaluate it again.")
         applicant = body.applicant.model_dump()
@@ -342,7 +364,9 @@ async def answer_and_retry(
     """Save answers for every future form, then queue this application again."""
     async with database.transaction(identity.workspace_id) as session:
         record = await _owned(session, identity, attempt_id)
-        if record.status not in ("needs_user", "failed", "cancelled") or record.reason_code == "skipped":
+        if record.status not in ("needs_user", "failed", "cancelled") or split_reason(
+            record.reason_code
+        )[0] == "skipped":
             raise HTTPException(status_code=409, detail="This application cannot be retried.")
         settings = await automation(session, identity.workspace_id)
         new = {question_key(label): text.strip() for label, text in body.answers.items() if text.strip()}

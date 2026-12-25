@@ -8,9 +8,15 @@ from fastapi import HTTPException, Request
 
 
 class LifecycleEmailSender(Protocol):
+    public_url: str
+
     async def send_verification(self, *, email: str, raw_token: str) -> None: ...
 
     async def send_password_reset(self, *, email: str, raw_token: str) -> None: ...
+
+    async def send_message(
+        self, *, email: str, subject: str, text: str, html: str, headers: dict[str, str]
+    ) -> None: ...
 
 
 class UserProductEmailUnavailable(RuntimeError):

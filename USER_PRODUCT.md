@@ -463,11 +463,19 @@ deliberately not yet a deployable public product:
   snapshots go only with their whole workspace. A test fails when a new table is
   not covered. Not removed: applications already sent, delivered email, server
   logs, database backups, and a key held in OCI Vault.
+- **Still open?** (`job_checks.py`): the worker rechecks saved jobs on the four
+  supported boards about once a day, for at most 60 seconds per turn. Auto-Apply
+  and the daily email skip jobs known to be closed. Anything unclear is "unknown".
+- **Daily email of new matches** (`match_digest.py`): opt-in, at most one a day,
+  with a stop link that works without signing in.
+- **Draft downloads** (`documents.py`): any draft as PDF or Word.
 - Email uses SMTP (`USER_SMTP_*`), OCI, or local mode, which prints links in the
   terminal.
 
-Not done yet: Object Storage, a retention policy, structured CV parsing, reading keys back from OCI Vault, per-workspace AI budgets, ADRs, threat
-model, backup and restore procedure, and a production deployment (including the
+Not done yet: Object Storage, a retention policy, structured CV parsing, reading keys back from OCI Vault, per-workspace AI budgets, idle
+sign-out, a rehearsed backup and restore (the procedure is written in
+`docs/USER_PRODUCT_OPERATIONS.md` but was never run), owner approval of ADR 0006
+and 0007, and a production deployment (including the
 worker in Docker Compose). Real forms on all four sites were read without
 sending anything; **no real application has been submitted**, so live submission
 and confirmation pages are unverified. None of the legacy personal-agent pipeline

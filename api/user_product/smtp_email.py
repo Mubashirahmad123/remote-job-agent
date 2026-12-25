@@ -7,6 +7,7 @@ import os
 import smtplib
 import ssl
 from collections.abc import Mapping
+from email import policy
 from email.message import EmailMessage
 from urllib.parse import quote, urlsplit
 
@@ -29,19 +30,26 @@ class _LinkSender:
             email, "Reset your password", "/user-password-reset.html", raw_token, "1 hour"
         )
 
+    async def send_message(
+        self, *, email: str, subject: str, text: str, html: str, headers: dict[str, str]
+    ) -> None:
+        await self._send(email, subject, text, html, headers)
+
     async def _deliver(self, email: str, subject: str, path: str, raw_token: str, expiry: str) -> None:
         link = f"{self.public_url}{path}?token={quote(raw_token, safe='')}"
         await self._send(email, subject, f"{subject}: {link}\n\nThis link expires in {expiry}.\n")
 
-    async def _send(self, email: str, subject: str, body: str) -> None:
+    async def _send(self, email: str, subject: str, body: str, html: str | None = None,
+                    headers: Mapping[str, str] | None = None) -> None:
         raise NotImplementedError
 
 
 class LocalLinkSender(_LinkSender):
     """Development only: print the link in the server's own terminal."""
 
-    async def _send(self, email: str, subject: str, body: str) -> None:
-        print(f"[local mode] email for {email}\n{body}", flush=True)
+    async def _send(self, email: str, subject: str, body: str, html: str | None = None,
+                    headers: Mapping[str, str] | None = None) -> None:
+        print(f"[local mode] email for {email}: {subject}\n{body}", flush=True)
 
 
 class SMTPEmailSender(_LinkSender):
@@ -51,10 +59,16 @@ class SMTPEmailSender(_LinkSender):
         self.host, self.port = host, port
         self.username, self.password, self.sender = username, password, sender
 
-    async def _send(self, email: str, subject: str, body: str) -> None:
-        message = EmailMessage()
+    async def _send(self, email: str, subject: str, body: str, html: str | None = None,
+                    headers: Mapping[str, str] | None = None) -> None:
+        # The default 78-character limit would encode, and so break, a long link in a header.
+        message = EmailMessage(policy.SMTP.clone(max_line_length=998))
         message["From"], message["To"], message["Subject"] = self.sender, email, subject
+        for name, value in (headers or {}).items():
+            message[name] = value
         message.set_content(body)
+        if html is not None:
+            message.add_alternative(html, subtype="html")
         try:
             await asyncio.to_thread(self._transmit, message)
         except (OSError, smtplib.SMTPException) as exc:

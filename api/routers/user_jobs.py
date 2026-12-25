@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from api.user_product.auth import SessionIdentity
 from api.user_product.database import UserDatabase
 from api.user_product.deps import get_user_database, require_user_identity
+from api.user_product.job_checks import open_states
 from api.user_product.job_matching import stored_job_payload
 from api.user_product.records import WorkspaceRecordsRepository
 from api.user_product.schemas import StoredJobRequest
@@ -17,6 +18,10 @@ router = APIRouter(
 )
 
 
+def _payload(record, check: tuple = ("unknown", None)) -> dict:
+    return {**stored_job_payload(record), "open_state": check[0], "open_checked_at": check[1]}
+
+
 @router.get("")
 async def list_jobs(
     identity: SessionIdentity = Depends(require_user_identity),
@@ -24,7 +29,8 @@ async def list_jobs(
 ) -> dict:
     async with database.transaction(identity.workspace_id) as session:
         jobs = await WorkspaceRecordsRepository(session, identity.workspace_id).jobs()
-    return {"data": [stored_job_payload(job) for job in jobs]}
+        checks = await open_states(session, identity.workspace_id)
+    return {"data": [_payload(job, checks.get(job.id, ("unknown", None))) for job in jobs]}
 
 
 @router.post("", status_code=201)
@@ -44,5 +50,5 @@ async def create_job(
             description=body.description,
             facts=body.facts.model_dump(),
         )
-        result = stored_job_payload(record)
+        result = _payload(record)
     return {"data": result}

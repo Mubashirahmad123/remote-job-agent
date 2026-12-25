@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import os
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 
 from api.ratelimit import RateLimiter, client_ip
 from api.user_product.accounts import create_account_workspace
 from api.user_product.auth import (
     InvalidAccountToken, VERIFY_EMAIL, authenticate_account, find_account_workspace,
-    hash_password, issue_session, resolve_session, revoke_account_sessions,
+    hash_password, issue_session, off_loop, password_unchanged, resolve_session, revoke_account_sessions,
     reset_password, verify_email,
 )
 from api.user_product.database import UserDatabase
@@ -31,6 +31,10 @@ from api.user_product.security import (
 router = APIRouter(prefix="/api/user/v1/auth", tags=["user-auth"])
 _login_limiter = RateLimiter(limit=8, window_seconds=600)
 _signup_limiter = RateLimiter(limit=4, window_seconds=3600)
+# One address may not try many accounts, or have us email many strangers. Higher
+# than the limits above, because an office or mobile network shares one address.
+_login_ip_limiter = RateLimiter(limit=60, window_seconds=600)
+_signup_ip_limiter = RateLimiter(limit=20, window_seconds=3600)
 
 
 def _session_ttl_hours() -> int:
@@ -41,16 +45,21 @@ def _session_ttl_hours() -> int:
     return min(max(value, 1), 24 * 31)
 
 
-def _rate_limit(limiter: RateLimiter, request: Request, email: str) -> None:
-    decision = limiter.allow(f"{client_ip(request)}:{email}")
-    if not decision.allowed:
-        raise HTTPException(status_code=429, detail="Too many attempts", headers={"Retry-After": str(decision.retry_after)})
+def _rate_limit(
+    limiter: RateLimiter, ip_limiter: RateLimiter, request: Request, email: str
+) -> None:
+    address = client_ip(request)
+    for budget, key in ((limiter, f"{address}:{email}"), (ip_limiter, address)):
+        decision = budget.allow(key)
+        if not decision.allowed:
+            raise HTTPException(status_code=429, detail="Too many attempts", headers={"Retry-After": str(decision.retry_after)})
 
 
 @router.post("/signup", status_code=status.HTTP_202_ACCEPTED)
 async def signup(
     body: SignUpRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     database: UserDatabase = Depends(get_user_database),
     email_sender: LifecycleEmailSender = Depends(get_lifecycle_email_sender),
 ) -> dict:
@@ -59,14 +68,16 @@ async def signup(
     The response is deliberately identical for an already registered email to
     avoid turning this endpoint into an account-discovery oracle.
     """
-    _rate_limit(_signup_limiter, request, body.email)
+    _rate_limit(_signup_limiter, _signup_ip_limiter, request, body.email)
+    # Hashed for every request: doing it only for new emails would show which exist.
+    password_hash = await off_loop(hash_password, body.password)
     workspace_id = None
     try:
         async with database.transaction() as session:
             existing = await find_account_workspace(session, email=body.email)
             if existing is None:
                 account, workspace = await create_account_workspace(
-                    session, email=body.email, password_hash=hash_password(body.password)
+                    session, email=body.email, password_hash=password_hash
                 )
                 await enqueue_lifecycle_email(
                     session,
@@ -79,8 +90,9 @@ async def signup(
         # A concurrent sign-up won. Return the same anti-enumeration response.
         pass
     if workspace_id is not None:
-        await deliver_workspace_lifecycle_emails(
-            database, email_sender, workspace_id=workspace_id
+        # After the answer, for the same reason as in the password reset below.
+        background_tasks.add_task(
+            deliver_workspace_lifecycle_emails, database, email_sender, workspace_id=workspace_id
         )
     return {"data": {"accepted": True}}
 
@@ -101,11 +113,12 @@ async def verify_email_route(
 async def request_password_reset(
     body: PasswordResetRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     database: UserDatabase = Depends(get_user_database),
     email_sender: LifecycleEmailSender = Depends(get_lifecycle_email_sender),
 ) -> dict:
     """Issue reset email without revealing whether an account exists."""
-    _rate_limit(_signup_limiter, request, body.email)
+    _rate_limit(_signup_limiter, _signup_ip_limiter, request, body.email)
     workspace_id = None
     try:
         async with database.transaction() as session:
@@ -122,8 +135,9 @@ async def request_password_reset(
     except IntegrityError:
         workspace_id = None  # the account was deleted meanwhile; answer as for no account
     if workspace_id is not None:
-        await deliver_workspace_lifecycle_emails(
-            database, email_sender, workspace_id=workspace_id
+        # After the answer: waiting for the mail server would show that the account exists.
+        background_tasks.add_task(
+            deliver_workspace_lifecycle_emails, database, email_sender, workspace_id=workspace_id
         )
     return {"data": {"accepted": True}}
 
@@ -147,7 +161,7 @@ async def login(
     response: Response,
     database: UserDatabase = Depends(get_user_database),
 ) -> dict:
-    _rate_limit(_login_limiter, request, body.email)
+    _rate_limit(_login_limiter, _login_ip_limiter, request, body.email)
     async with database.transaction() as session:
         authenticated = await authenticate_account(session, email=body.email, password=body.password)
         if authenticated is None:
@@ -155,6 +169,8 @@ async def login(
         account, workspace = authenticated
         if not account.is_email_verified:
             raise HTTPException(status_code=403, detail="Verify your email before signing in")
+        if not await password_unchanged(session, account):
+            raise HTTPException(status_code=401, detail="Invalid email or password")
         try:
             raw_session, identity = await issue_session(
                 session, account=account, workspace=workspace, ttl_hours=_session_ttl_hours()

@@ -73,6 +73,11 @@ class OCIEmailSender(LifecycleEmailSender):
             f'<p><a href="{safe_link}">{html.escape(action)}</a></p>'
             f"<p>This link expires in {html.escape(expiry)}.</p>"
         )
+        await self.send_message(email=email, subject=subject, text=body_text, html=body_html, headers={})
+
+    async def send_message(
+        self, *, email: str, subject: str, text: str, html: str, headers: dict[str, str]
+    ) -> None:
         details = self.models.SubmitEmailDetails(
             sender=self.models.Sender(
                 sender_address=self.models.EmailAddress(email=self.sender_address),
@@ -82,9 +87,10 @@ class OCIEmailSender(LifecycleEmailSender):
                 to=[self.models.EmailAddress(email=email)]
             ),
             subject=subject,
-            body_text=body_text,
-            body_html=body_html,
+            body_text=text,
+            body_html=html,
             reply_to=[self.models.EmailAddress(email=self.sender_address)],
+            header_fields=headers or None,
         )
         try:
             await asyncio.to_thread(

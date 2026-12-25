@@ -9,6 +9,7 @@ everything else must see a clean slate.
 """
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -160,11 +161,17 @@ def _reset_rate_limiter():
     """
     from api.ratelimit import reset_action_limiter, reset_login_limiter
 
-    reset_login_limiter()
-    reset_action_limiter()
+    def reset():
+        reset_login_limiter()
+        reset_action_limiter()
+        user_auth = sys.modules.get("api.routers.user_auth")
+        if user_auth is not None:
+            user_auth._login_ip_limiter.reset()
+            user_auth._signup_ip_limiter.reset()
+
+    reset()
     yield
-    reset_login_limiter()
-    reset_action_limiter()
+    reset()
 
 
 @pytest.fixture(autouse=True)

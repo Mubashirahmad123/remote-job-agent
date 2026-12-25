@@ -5,6 +5,7 @@ import contextlib
 import os
 import subprocess
 import sys
+import threading
 import types
 import uuid
 from pathlib import Path
@@ -18,20 +19,20 @@ from sqlalchemy.pool import NullPool
 
 import user_worker
 from api.routers import user_auto_apply
-from api.user_product import apply_service, llm
+from api.user_product import apply_service, draft_check, llm
 from api.user_product.account_data import delete_account
 from api.user_product.accounts import create_account_workspace
 from api.user_product.apply_browser import ApplyResult
 from api.user_product.auth import SessionIdentity
 from api.user_product.database import UserDatabase
 from api.user_product.models import (
-    ApplyAttempt, MaterialRecord, UserCV, utc_now,
+    ApplyAttempt, JobCheck, MaterialRecord, UserCV, utc_now,
 )
 from api.user_product.profiles import WorkspaceProfileRepository
 from api.user_product.records import WorkspaceRecordsRepository
 from api.user_product.schemas import ApproveApplicationRequest
 from tests.test_user_product_automation_api import (  # noqa: F401 (world is a fixture)
-    APPLICANT, AUTO, CV_EXTRA, GOOD_URL, _attempts, world,
+    APPLICANT, AUTO, BAD_LETTER, CV_EXTRA, GOOD_LETTER, GOOD_URL, _attempts, world,
 )
 
 ADMIN_URL = os.getenv("USER_PRODUCT_TEST_ADMIN_URL")
@@ -332,6 +333,37 @@ def test_skipping_is_final(world):
     assert world.work() == (None, [])
 
 
+def _close(world, job_id, state="closed"):
+    async def add(session, space):
+        session.add(JobCheck(workspace_id=space, job_id=job_id, state=state))
+    _run(world, add)
+
+
+@pytest.mark.parametrize("picked", [False, True])
+@pytest.mark.parametrize(("state", "code"), [("closed", 409), ("unknown", 202), ("open", 202)])
+def test_a_job_known_to_be_closed_cannot_be_approved(world, picked, state, code):
+    if picked:
+        job_id, _ = world.add_job(fit=10)
+        world.enable(review_before_send=True)
+        attempt = world.clients["a"].post(f"{AUTO}/jobs/{job_id}").json()["data"]
+    else:
+        attempt = _await_review(world)
+    _close(world, attempt["job_id"], state)
+    answer = _approve(world, attempt)
+    assert answer.status_code == code
+    if code == 409:
+        assert "closed" in answer.json()["detail"]
+        assert world.work() == (None, [])
+
+
+def test_a_job_that_closes_after_approval_comes_back_saying_so(world):
+    attempt = _await_review(world)
+    assert _approve(world, attempt).status_code == 202
+    _close(world, attempt["job_id"])
+    assert world.work() == (None, [])
+    assert (_attempts(world)[0]["status"], _attempts(world)[0]["reason_code"]) == ("awaiting_review", "job_closed")
+
+
 # ---- the letter, written before the review -------------------------------
 
 def _worker_turn(world):
@@ -388,6 +420,82 @@ def test_the_letter_is_written_before_the_review_and_sent_as_read(world, writer)
     writer.answer = "Another letter"
     assert _worker_turn(world)[0]["cover_letter"] == "Dear Acme, written for you"
     assert writer.calls == 1
+
+
+def test_a_flagged_letter_is_shown_with_its_warnings_and_sent_once_approved(world, writer):
+    world.add_job()
+    world.enable(review_before_send=True)
+    _key(world)
+    writer.answer = BAD_LETTER
+    _worker_turn(world)
+    attempt = _attempts(world)[0]
+    assert (attempt["reason_code"], attempt["letter_code"]) == (None, None)
+    shown = _review(world, attempt).json()["data"]
+    assert shown["cover_letter"] == BAD_LETTER and shown["letter"]["state"] == "ready"
+    assert [item["type"] for item in shown["letter"]["warnings"]] == ["experience", "skill"]
+    assert all(item["message"] and item["quote"] for item in shown["letter"]["warnings"])
+    assert _approve(world, attempt).status_code == 202
+    assert _worker_turn(world)[0]["cover_letter"] == BAD_LETTER
+    assert (_attempts(world)[0]["status"], _attempts(world)[0]["letter_code"]) == ("submitted", None)
+
+
+def test_the_same_flagged_letter_is_never_sent_without_review(world, writer):
+    world.add_job()
+    world.enable()
+    _key(world)
+    writer.answer = BAD_LETTER
+    assert _worker_turn(world)[0]["cover_letter"] == ""
+    assert _attempts(world)[0]["letter_code"] == "letter_unsupported"
+
+
+def test_a_flagged_letter_approved_before_is_not_sent_after_cancelling_and_leaving_review(world):
+    attempt = _await_review(world)
+    assert _approve(world, attempt, cover_letter=BAD_LETTER).status_code == 202
+    world.clients["a"].post(_path(attempt, "cancel"))
+    world.enable(review_before_send=False)
+    world.clients["a"].post(_path(attempt, "retry"), json={"answers": {}})
+    assert world.work()[1][0]["cover_letter"] == ""
+
+
+def test_the_review_is_checked_after_the_database_is_released(world, writer, monkeypatch):
+    attempt = _await_review(world)
+    seen, real = [], draft_check.unsupported_claims
+
+    def check(*args, **kwargs):
+        seen.append((writer.open, threading.current_thread().name))
+        return real(*args, **kwargs)
+    monkeypatch.setattr(draft_check, "unsupported_claims", check)
+    assert _review(world, attempt).json()["data"]["letter"]["warnings"] == []
+    assert len(seen) == 1 and seen[0][0] == 0 and seen[0][1].startswith("user-draft-check")
+
+
+def test_without_a_cv_the_letter_counts_as_not_checked(world):
+    attempt = _await_review(world)
+
+    async def remove(session, space):
+        await session.execute(delete(UserCV).where(UserCV.workspace_id == space))
+    _run(world, remove)
+    shown = _review(world, attempt).json()["data"]
+    assert shown["cv"] is None and shown["letter"] == {"state": "ready", "warnings": None}
+
+
+@pytest.mark.parametrize(("status_code", "code"), [
+    (409, "letter_key"), (429, "letter_quota"), (502, "letter_failed")])
+def test_the_review_keeps_why_a_letter_failed_and_still_leaves_when_stale(world, writer, status_code, code):
+    job_id, _ = world.add_job()
+    world.enable(review_before_send=True)
+    _key(world)
+    writer.answer = llm.ProviderError("x", status_code=status_code)
+    _worker_turn(world)
+    attempt = _attempts(world)[0]
+    assert (attempt["reason_code"], attempt["letter_code"]) == (None, code)
+    writer.answer = GOOD_LETTER
+    _worker_turn(world)
+    assert _attempts(world)[0]["letter_code"] is None
+    writer.answer = llm.ProviderError("x", status_code=status_code)
+    world.evaluate_again(job_id, fit=10)
+    _worker_turn(world)
+    assert _attempts(world) == []
 
 
 def test_one_letter_is_written_per_turn(world, writer):

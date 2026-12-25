@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:tt="https://teamtailor.com/locations">
+  <channel>
+    <title>Acme Labs</title>
+    <description>Jobs at Acme Labs</description>
+    <link>https://acme.teamtailor.com/jobs</link>
+    <item>
+      <title>Python Engineer</title>
+      <description>&lt;p&gt;Build with &lt;b&gt;Python&lt;/b&gt; &amp;amp; Go.&lt;/p&gt;</description>
+      <pubDate>Fri, 18 Dec 2026 10:07:01 +0100</pubDate>
+      <link>https://acme.teamtailor.com/jobs/101-python-engineer</link>
+      <remoteStatus>fully</remoteStatus>
+      <guid>00000000-0000-0000-0000-000000000101</guid>
+      <tt:locations>
+        <tt:location>
+          <tt:name>Sweden</tt:name>
+          <tt:address/>
+          <tt:zip/>
+          <tt:city/>
+          <tt:country>Sweden</tt:country>
+        </tt:location>
+      </tt:locations>
+      <tt:department>Engineering</tt:department>
+      <tt:role>Developer</tt:role>
+      <tt:division/>
+    </item>
+    <item>
+      <title>Python Analyst</title>
+      <description>&lt;p&gt;Report on data.&lt;/p&gt;</description>
+      <pubDate>Fri, 18 Dec 2026 09:54:22 +0100</pubDate>
+      <link>https://acme.teamtailor.com/jobs/102-python-analyst</link>
+      <remoteStatus>hybrid</remoteStatus>
+      <guid>00000000-0000-0000-0000-000000000102</guid>
+      <tt:locations>
+        <tt:location>
+          <tt:name>Stockholm</tt:name>
+          <tt:address>Example Street 1</tt:address>
+          <tt:zip>000 00</tt:zip>
+          <tt:city>Stockholm</tt:city>
+          <tt:country>Sweden</tt:country>
+        </tt:location>
+      </tt:locations>
+      <tt:department/>
+      <tt:role/>
+      <tt:division/>
+    </item>
+  </channel>
+</rss>

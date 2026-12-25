@@ -3,8 +3,9 @@
 import asyncio
 import base64
 import json
+import threading
 import types
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -15,7 +16,7 @@ import user_worker
 from api.routers import (
     user_auto_apply, user_materials, user_scrapes, user_settings, user_tracker,
 )
-from api.user_product import apply_service, ats, cv_files, cv_router, llm
+from api.user_product import apply_service, ats, cv_files, cv_router, draft_check, llm
 from api.user_product.accounts import create_account_workspace
 from api.user_product.apply_browser import ApplyResult, question_key
 from api.user_product.auth import issue_session
@@ -23,7 +24,7 @@ from api.user_product.database import UserDatabase
 from api.user_product.email import UserProductEmailUnavailable
 from api.user_product.local_custody import LocalEncryptedCustody, SecretUnavailable
 from api.user_product.models import (
-    ApplyAttempt, Base, JobObservation, ProfileVersion, UserCV, WorkspaceIntegration, utc_now,
+    ApplyAttempt, Base, JobApplication, JobObservation, ProfileVersion, UserCV, WorkspaceIntegration, utc_now,
 )
 from api.user_product.profiles import WorkspaceProfileRepository
 from api.user_product.records import WorkspaceRecordsRepository
@@ -307,6 +308,115 @@ def test_moving_a_stage_keeps_notes(world):
     assert world.clients["a"].put(path, json={"stage": "interview"}).json()["data"]["notes"] == "Call Priya"
 
 
+# ---- follow-up reminders --------------------------------------------------
+
+TRACKER = "/api/user/v1/tracker"
+NOW = datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
+
+
+def _application(applied, changed=None, stage="applied"):
+    """An application made, and last changed, this long before NOW."""
+    return JobApplication(stage=stage, applied_at=NOW - applied,
+                          updated_at=NOW - (applied if changed is None else changed))
+
+
+@pytest.mark.parametrize("applied, changed, due", [
+    (timedelta(days=6, hours=23), None, False),
+    (timedelta(days=7), None, True),
+    (timedelta(days=30), None, True),
+    (timedelta(days=30, seconds=1), None, False),
+    (timedelta(days=20), timedelta(days=6, hours=23), False),
+    (timedelta(days=20), timedelta(days=7), True),
+])
+def test_follow_up_is_due_from_7_quiet_days_until_30_days_after_applying(applied, changed, due):
+    assert user_tracker.follow_up(_application(applied, changed), NOW)["follow_up_due"] is due
+
+
+def test_follow_up_date_is_7_days_after_the_last_change():
+    assert user_tracker.follow_up(_application(timedelta(days=3)), NOW) == {
+        "follow_up_due": False, "follow_up_on": NOW.date() + timedelta(days=4)}
+    changed = _application(timedelta(days=10), timedelta(days=1))
+    assert user_tracker.follow_up(changed, NOW)["follow_up_on"] == NOW.date() + timedelta(days=6)
+
+
+def test_no_follow_up_date_past_30_days_after_applying():
+    nothing = {"follow_up_due": False, "follow_up_on": None}
+    assert user_tracker.follow_up(_application(timedelta(days=31)), NOW) == nothing
+    # Changed on day 25, so the next reminder would fall on day 32.
+    assert user_tracker.follow_up(_application(timedelta(days=26), timedelta(days=1)), NOW) == nothing
+
+
+@pytest.mark.parametrize("stage", ["saved", "interview", "offer", "rejected", "withdrawn"])
+def test_only_the_applied_stage_needs_a_follow_up(stage):
+    record = _application(timedelta(days=10), stage=stage)
+    assert user_tracker.follow_up(record, NOW) == {"follow_up_due": False, "follow_up_on": None}
+
+
+def test_follow_up_reads_naive_datetimes_as_utc():
+    record = _application(timedelta(days=7))
+    record.applied_at = record.applied_at.replace(tzinfo=None)
+    assert user_tracker.follow_up(record, NOW)["follow_up_due"] is True
+    record.updated_at = record.updated_at.replace(tzinfo=None)
+    assert user_tracker.follow_up(record, NOW)["follow_up_due"] is True
+
+
+def test_follow_up_without_an_applied_date_is_never_due():
+    record = JobApplication(stage="applied", applied_at=None, updated_at=NOW - timedelta(days=10))
+    assert user_tracker.follow_up(record, NOW) == {"follow_up_due": False, "follow_up_on": None}
+
+
+def _applied_days_ago(world, days, label="a", notes="Call Priya"):
+    """Track a new job, then move its dates into the past."""
+    job_id, _ = world.add_job(label)
+    path = f"{TRACKER}/{job_id}"
+    assert world.clients[label].put(path, json={"stage": "applied", "notes": notes}).status_code == 200
+
+    async def age():
+        past = utc_now() - timedelta(days=days)
+        async with world.database.transaction(world.spaces[label]) as session:
+            await session.execute(update(JobApplication).where(JobApplication.job_id == job_id)
+                                  .values(applied_at=past, updated_at=past))
+    asyncio.run(age())
+    return path
+
+
+def _tracked(world, label="a"):
+    return world.clients[label].get(TRACKER).json()["data"]
+
+
+# The second body saves the note unchanged, which is still a save.
+@pytest.mark.parametrize("body", [
+    {"stage": "applied", "notes": "Followed up"}, {"stage": "applied", "notes": "Call Priya"}])
+def test_saving_a_note_moves_the_follow_up_date(world, body):
+    path = _applied_days_ago(world, 8)
+    before = _tracked(world)[0]
+    assert before["follow_up_due"] is True
+    saved = world.clients["a"].put(path, json=body).json()["data"]
+    for entry in (saved, _tracked(world)[0]):
+        assert entry["follow_up_due"] is False
+        assert entry["follow_up_on"] > before["follow_up_on"]
+        assert entry["applied_at"][:19] == before["applied_at"][:19]
+
+
+def test_changing_the_stage_clears_the_follow_up(world):
+    path = _applied_days_ago(world, 8)
+    world.clients["a"].put(path, json={"stage": "interview"})
+    assert _tracked(world)[0]["follow_up_due"] is False
+    # Back to applied: that change is recent, so the reminder does not return at once.
+    world.clients["a"].put(path, json={"stage": "applied"})
+    assert _tracked(world)[0]["follow_up_due"] is False
+
+
+def test_follow_up_in_one_workspace_does_not_affect_another(world):
+    path = _applied_days_ago(world, 8, "a")
+    _applied_days_ago(world, 8, "b")
+    assert world.clients["b"].put(path, json={"stage": "applied", "notes": "x"}).status_code == 404
+    assert _tracked(world, "a")[0]["follow_up_due"] is True
+    world.clients["a"].put(path, json={"stage": "applied", "notes": "Followed up"})
+    assert _tracked(world, "a")[0]["follow_up_due"] is False
+    assert _tracked(world, "b")[0]["follow_up_due"] is True
+
+
 def test_long_question_matches_its_displayed_label():
     label = "* " + "why " * 200
     assert question_key(label) == question_key(label[:300])
@@ -348,6 +458,129 @@ def test_material_uses_only_this_users_key_and_cv(world, monkeypatch):
     assert "CV of a" in seen[0][2] and "CV of b" not in seen[0][2]
     assert world.clients["a"].delete("/api/user/v1/settings/integrations/groq").status_code == 204
     assert generate().status_code == 409 and len(seen) == 1
+
+
+# ---- drafts are checked against the CV ------------------------------------
+
+BAD_LETTER = "Dear Acme, I have used Kubernetes for 9 years."
+GOOD_LETTER = "Dear Acme, I write Python."
+
+
+def _send_with(world, monkeypatch, answer):
+    """Run one attempt with the user's key; ``answer`` is the AI's text or error."""
+    asked, calls = [], []
+
+    def post(self, system, user):
+        asked.append(1)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def submit(url, *, before_click, **kwargs):
+        calls.append(kwargs)
+        return ApplyResult("submitted" if before_click() else "failed", None)
+
+    monkeypatch.setattr(llm.ProviderClient, "_post", post)
+
+    async def turn():
+        space = world.spaces["a"]
+        async with world.database.transaction(space) as session:
+            await apply_service.queue_matches(session, space)
+        return await apply_service.run_next_attempt(world.database, world.custody, space, submit=submit)
+
+    assert asyncio.run(turn()) == "submitted"
+    return calls[0]["cover_letter"], len(asked)
+
+
+def _save_letter(world, match_id, content):
+    saved = world.clients["a"].post("/api/user/v1/materials", json={
+        "kind": "cover_letter", "title": "Letter", "content": content, "match_id": match_id})
+    assert saved.status_code == 201
+
+
+def test_drafts_carry_their_warnings(world, monkeypatch):
+    _, match_id = world.add_job()
+    _save_key(world)
+    monkeypatch.setattr(llm.ProviderClient, "_post", lambda *a: BAD_LETTER)
+    client = world.clients["a"]
+    made = client.post("/api/user/v1/materials/generate", json={"kind": "cover_letter", "match_id": match_id})
+    assert made.status_code == 201
+    draft = made.json()["data"]
+    assert draft["content"] == BAD_LETTER
+    assert [item["type"] for item in draft["warnings"]] == ["experience", "skill"]
+    assert client.get("/api/user/v1/materials").json()["data"][0]["warnings"] == draft["warnings"]
+    assert client.get(f"/api/user/v1/materials/{draft['id']}").json()["data"]["warnings"] == draft["warnings"]
+    # Without a CV nothing was checked, which is not the same as "no warnings".
+    client.delete(f"/api/user/v1/cv/{_cvs(world, 'a')[0]['id']}")
+    assert client.get("/api/user/v1/materials").json()["data"][0]["warnings"] is None
+
+
+def test_drafts_are_checked_after_the_database_is_released(world, monkeypatch):
+    _, match_id = world.add_job()
+    seen = []
+
+    def check(*args, **kwargs):
+        seen.append((world.database.engine.pool.checkedout(), threading.current_thread().name))
+        return []
+
+    monkeypatch.setattr(draft_check, "unsupported_claims", check)
+    _save_letter(world, match_id, GOOD_LETTER)
+    material = world.clients["a"].get("/api/user/v1/materials").json()["data"][0]
+    world.clients["a"].get(f"/api/user/v1/materials/{material['id']}")
+    assert len(seen) == 3
+    assert all(busy == 0 and name.startswith("user-draft-check") for busy, name in seen)
+
+
+def test_auto_apply_never_sends_a_letter_with_unsupported_claims(world, monkeypatch, capsys):
+    world.add_job()
+    world.enable()
+    _save_key(world)
+    assert _send_with(world, monkeypatch, BAD_LETTER) == ("", 1)
+    attempt = _attempts(world)[0]
+    assert (attempt["status"], attempt["reason_code"], attempt["letter_code"]) == (
+        "submitted", None, "letter_unsupported")
+    # The user can still read the unused letter, and see why.
+    assert world.clients["a"].get("/api/user/v1/materials").json()["data"][0]["warnings"]
+    assert "Kubernetes" not in "".join(capsys.readouterr())
+
+
+def test_auto_apply_checks_a_stored_letter_too(world, monkeypatch):
+    _, match_id = world.add_job()
+    world.enable()
+    _save_key(world)
+    _save_letter(world, match_id, BAD_LETTER)
+    assert _send_with(world, monkeypatch, GOOD_LETTER) == ("", 0)
+    assert _attempts(world)[0]["letter_code"] == "letter_unsupported"
+
+
+def test_auto_apply_sends_a_supported_letter(world, monkeypatch):
+    world.add_job()
+    world.enable()
+    _save_key(world)
+    assert _send_with(world, monkeypatch, GOOD_LETTER) == (GOOD_LETTER, 1)
+    assert _attempts(world)[0]["letter_code"] is None
+
+
+@pytest.mark.parametrize(("status_code", "code"), [
+    (409, "letter_key"), (429, "letter_quota"), (502, "letter_failed")])
+def test_a_provider_failure_is_visible_on_the_attempt(world, monkeypatch, status_code, code):
+    world.add_job()
+    world.enable()
+    _save_key(world)
+    assert _send_with(world, monkeypatch, llm.ProviderError("x", status_code=status_code)) == ("", 1)
+    assert _attempts(world)[0]["letter_code"] == code
+
+
+def test_a_stopped_attempt_keeps_both_reasons(world):
+    _, match_id = world.add_job()
+    world.enable()
+    _save_letter(world, match_id, BAD_LETTER)
+    question = {"label": "Cover letter*", "type": "textarea", "options": []}
+    world.work(ApplyResult("needs_user", "questions", [question]), click=False)
+    attempt = _attempts(world)[0]
+    assert (attempt["reason_code"], attempt["letter_code"]) == ("questions", "letter_unsupported")
+    world.clients["a"].post(f"{AUTO}/attempts/{attempt['id']}/retry", json={"answers": {"Cover letter*": "Hi"}})
+    assert _attempts(world)[0]["letter_code"] is None
 
 
 def test_key_is_encrypted_and_bound_to_its_workspace(world):

@@ -162,6 +162,23 @@
     var date = new Date(value);
     return Number.isNaN(date.getTime()) ? 'Date unavailable' : date.toLocaleDateString();
   }
+  // Whole calendar days since a timestamp, or null when it is missing or unreadable.
+  function daysSince(value) {
+    var then = new Date(value || NaN);
+    if (Number.isNaN(then.getTime())) return null;
+    return Math.max(0, Math.round((new Date().setHours(0, 0, 0, 0) - then.setHours(0, 0, 0, 0)) / 864e5));
+  }
+  function openNote(job) {
+    var notes = [];
+    var checked = daysSince(job.open_checked_at);
+    var seen = daysSince(job.observed_at);
+    if (job.open_state === 'closed') notes.push('No longer listed');
+    if (job.open_state === 'open' && checked !== null) {
+      notes.push('Open, checked ' + (checked === 0 ? 'today' : checked === 1 ? 'yesterday' : checked + ' days ago'));
+    }
+    if (seen > 30) notes.push('First seen ' + seen + ' days ago');
+    return notes.join(' · ');
+  }
   function updateProfileState() {
     profilePanel.dataset.state = profile ? 'ready' : 'missing';
     jobsProfilePanel.dataset.state = profile ? 'ready' : 'missing';
@@ -209,6 +226,8 @@
         title.textContent = job.title;
       }
       titleBlock.appendChild(title);
+      var note = openNote(job);
+      if (note) titleBlock.appendChild(element('span', 'ud-job-company ud-job-check', note));
       row.appendChild(titleBlock);
       row.appendChild(element('span', 'ud-job-company', job.company));
       var observed = element('time', 'ud-job-observed', 'Saved ' + formatDate(job.observed_at));
@@ -276,6 +295,12 @@
       var summary = element('summary');
       var identity = element('span', 'ud-match-title', match.job_title || 'Untitled job');
       identity.appendChild(element('span', 'ud-match-company', match.company || 'Company not listed'));
+      var gap = match.skill_gap || {};
+      [['You have: ', gap.matched], ['Not in your profile: ', gap.missing]].forEach(function (line) {
+        if (line[1] && line[1].length) {
+          identity.appendChild(element('span', 'ud-match-company', line[0] + line[1].join(', ')));
+        }
+      });
       summary.appendChild(identity);
       var outcome = element('span', 'ud-badge', match.eligibility || 'unknown');
       outcome.dataset.outcome = match.eligibility || 'unknown';
@@ -390,6 +415,7 @@
     var labels = {
       source_unavailable: 'The board could not be reached.',
       invalid_source_response: 'The board returned an unexpected response.',
+      custom_domain: 'This company uses its own web address for jobs, which we cannot search.',
       response_too_large: 'The board response exceeded the size limit.',
       profile_roles_missing: 'Add target roles to your profile.',
       time_limit: 'Skipped because this run took too long.',

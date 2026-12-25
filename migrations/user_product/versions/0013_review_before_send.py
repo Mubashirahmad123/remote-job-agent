@@ -1,7 +1,7 @@
 """Optional review before Auto-Apply sends, and a record of what was sent.
 
 Revision ID: 0013_review_before_send
-Revises: 0010_account_deletion
+Revises: 0012_match_digest
 """
 
 from alembic import op
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 
 revision = "0013_review_before_send"
-down_revision = "0010_account_deletion"
+down_revision = "0012_match_digest"
 branch_labels = None
 depends_on = None
 

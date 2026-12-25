@@ -250,7 +250,7 @@ async def execute_user_scrape(
                             title=title,
                             company=company,
                             url=canonical,
-                            source=source_name,
+                            source=source_name[:32],  # the column's limit
                             description=(
                                 str(job["description"])[:30000]
                                 if isinstance(job.get("description"), str)

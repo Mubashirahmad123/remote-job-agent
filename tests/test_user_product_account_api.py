@@ -35,8 +35,8 @@ from api.user_product.database import UserDatabase
 from api.user_product.email_outbox import enqueue_lifecycle_email
 from api.user_product.integrations import WorkspaceIntegrationRepository
 from api.user_product.models import (
-    Account, ApplyAttempt, Base, JobApplication, JobObservation, UserCV, Workspace,
-    WorkspaceAutomation, utc_now,
+    Account, ApplyAttempt, Base, JobApplication, JobCheck, JobObservation, UserCV,
+    Workspace, WorkspaceAutomation, utc_now,
 )
 from api.user_product.profiles import WorkspaceProfileRepository
 from api.user_product.records import WorkspaceRecordsRepository, WorkspaceScrapeRepository
@@ -84,6 +84,7 @@ async def _fill(database, email):
             JobApplication(workspace_id=space, job_id=job.id, notes="call back"),
             ApplyAttempt(workspace_id=space, job_id=job.id, posting_key="p", claim_id="CLAIM",
                          approved_json='{"cover_letter": "approved"}', sent_json='{"cv_name": "cv.pdf"}'),
+            JobCheck(workspace_id=space, job_id=job.id, state="open"),
         ])
     return types.SimpleNamespace(
         email=email, account=account.id, space=space, raw=raw, cv=cv_files.path_for(key), job=job.id)
@@ -156,6 +157,8 @@ def world(request, tmp_path, monkeypatch):
         if admin is not None:
             for user in users:
                 async with database.transaction(user.space) as session:
+                    await session.execute(update(ApplyAttempt).where(
+                        ApplyAttempt.workspace_id == user.space).values(lease_expires_at=None))
                     await account_data.delete_account(
                         session, account_id=user.account, workspace_id=user.space)
             async with admin.begin() as connection:
@@ -347,6 +350,8 @@ def test_deletion_waits_for_an_application_being_sent(world, minutes, code):
     response = world.client(world.a).post(f"{URL}/delete", json={"password": PASSWORD})
     assert response.status_code == code
     assert world.a.cv.exists() is (code == 409)
+    minutes = -5  # let the fixture delete this account
+    asyncio.run(sending())
 
 
 def test_downloads_are_not_left_on_disk(world):
@@ -371,3 +376,22 @@ def test_worker_settles_a_deletion_that_was_stopped(world, monkeypatch):
     monkeypatch.setenv("USER_CV_DIR", str(world.a.cv.parents[1]))
     asyncio.run(user_worker.finish_deletions(world.database))
     assert world.a.cv.exists() and not left.exists()
+
+
+@pytest.mark.parametrize(("deadlocks", "code"), [(1, 204), (2, 500)])
+def test_a_deadlock_is_retried_once(world, monkeypatch, deadlocks, code):
+    real, calls = account_data.delete_account, []
+
+    async def busy(session, **ids):
+        calls.append(1)
+        if len(calls) <= deadlocks:
+            error = Exception("deadlock detected")
+            error.sqlstate = "40P01"
+            raise DBAPIError("DELETE", {}, error)
+        await real(session, **ids)
+    monkeypatch.setattr(account_data, "delete_account", busy)
+    response = world.client(world.a).post(f"{URL}/delete", json={"password": PASSWORD})
+    monkeypatch.undo()
+    assert response.status_code == code and len(calls) == 2
+    if code == 500:
+        assert all(world.counts(world.a).values())

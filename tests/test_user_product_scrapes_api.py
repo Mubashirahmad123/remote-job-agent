@@ -297,6 +297,8 @@ def test_public_adapters_validate_payloads_and_only_send_role_search(monkeypatch
     requests_seen = []
 
     class Response:
+        status_code = 200
+
         def __init__(self, value):
             self.value = json.dumps(value).encode()
 

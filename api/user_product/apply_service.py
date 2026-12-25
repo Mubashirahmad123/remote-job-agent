@@ -21,10 +21,13 @@ from api.user_product import cv_files
 from api.user_product.apply_browser import ApplyResult, submit_application
 from api.user_product.ats import detect_platform, posting_key
 from api.user_product.database import UserDatabase
+from api.user_product.draft_check import check_off_loop
+from api.user_product.job_checks import closed_jobs
 from api.user_product.llm import PROVIDERS, MaterialGenerator, ProviderError, workspace_provider
 from api.user_product.models import (
     ApplyAttempt,
     JobApplication,
+    JobCheck,
     JobObservation,
     MatchEvidence,
     MaterialRecord,
@@ -34,6 +37,7 @@ from api.user_product.models import (
     WorkspaceIntegration,
     utc_now,
 )
+from api.user_product.profiles import WorkspaceProfileRepository
 from api.user_product.secrets import SecretCustody
 
 _LEASE = timedelta(minutes=10)
@@ -64,6 +68,18 @@ async def owned_cv(session: AsyncSession, workspace_id: str, cv_id: str) -> User
     return await session.scalar(
         select(UserCV).where(UserCV.workspace_id == workspace_id, UserCV.id == cv_id)
     )
+
+
+async def candidate_facts(session: AsyncSession, workspace_id: str) -> tuple[str | None, dict[str, Any]]:
+    """What a draft may state now: the active CV's text, if any, and the newest profile."""
+    cv = await active_cv(session, workspace_id)
+    profile = await WorkspaceProfileRepository(session, workspace_id).latest()
+    return (cv.extracted_text or None) if cv else None, json.loads(profile.policy_json) if profile else {}
+
+
+def draft_job(job: JobObservation) -> dict[str, Any]:
+    """The parts of a posting that a letter is checked against."""
+    return {"title": job.title, "company": job.company, "description": job.description}
 
 
 def missing_details(applicant: dict[str, str]) -> list[str]:
@@ -156,6 +172,7 @@ def _suitable(settings: WorkspaceAutomation, workspace_id: str):
         .join(MatchEvidence, MatchEvidence.job_id == JobObservation.id)
         .where(
             JobObservation.workspace_id == workspace_id,
+            JobObservation.id.not_in(closed_jobs(workspace_id)),
             MatchEvidence.workspace_id == workspace_id,
             MatchEvidence.id == latest,
             MatchEvidence.eligibility.in_(allowed),
@@ -185,6 +202,12 @@ async def still_matches(
     """Whether this job still qualifies; one the user picked always does."""
     return attempt.requested_by == "user" or await session.scalar(
         _suitable(settings, workspace_id).where(JobObservation.id == attempt.job_id).limit(1)
+    ) is not None
+
+
+async def is_closed(session: AsyncSession, workspace_id: str, job_id: str) -> bool:
+    return await session.scalar(
+        closed_jobs(workspace_id).where(JobCheck.job_id == job_id).limit(1)
     ) is not None
 
 
@@ -277,11 +300,19 @@ async def prepare_review(database: UserDatabase, custody: SecretCustody | None, 
         attempt.tries += 1
         attempt.lease_expires_at = lease = utc_now() + _LEASE
         attempt_id = attempt.id
+        cv_text, profile = await candidate_facts(session, workspace_id)
+        job = await session.scalar(select(JobObservation).where(
+            JobObservation.workspace_id == workspace_id, JobObservation.id == attempt.job_id
+        ))
         work = {
-            "cover_letter": "", "cv_text": cv.extracted_text or "", "match_id": match.id,
+            "cover_letter": "", "cv_text": cv_text or "", "match_id": match.id,
+            "profile": profile, "job": draft_job(job),
             "context": await material_context(session, workspace_id, match),
         }
-    await _cover_letter(database, custody, workspace_id, work)
+    # A flagged letter is still kept, and the review shows it with its warnings.
+    _, code = await _cover_letter(database, custody, workspace_id, work)
+    if code == "letter_unsupported":
+        code = None
     async with database.transaction(workspace_id) as session:
         await session.execute(
             update(ApplyAttempt)
@@ -289,7 +320,8 @@ async def prepare_review(database: UserDatabase, custody: SecretCustody | None, 
                 ApplyAttempt.workspace_id == workspace_id, ApplyAttempt.id == attempt_id,
                 ApplyAttempt.status == "awaiting_review", ApplyAttempt.lease_expires_at == lease,
             )
-            .values(lease_expires_at=None)
+            # Untouched attempts have no reason yet, so this column holds only the letter's.
+            .values(lease_expires_at=None, reason_code=code)
         )
 
 
@@ -308,7 +340,7 @@ async def _drop_stale_reviews(
     )):
         if attempt.posting_key in applied:
             attempt.status, attempt.reason_code = "cancelled", "already_applied"
-        elif attempt.reason_code is None and not await still_matches(
+        elif split_reason(attempt.reason_code)[0] is None and not await still_matches(
             session, workspace_id, settings, attempt
         ):
             await session.delete(attempt)
@@ -380,7 +412,8 @@ async def _next_queued(session: AsyncSession, workspace_id: str, settings: Works
             if attempt.approved_at is None:
                 await session.delete(attempt)
             else:
-                _back_to_review(attempt, "match_changed")
+                closed = await is_closed(session, workspace_id, job.id)
+                _back_to_review(attempt, "job_closed" if closed else "match_changed")
         elif attempt.approved_at is None and settings.review_before_send:
             _back_to_review(attempt, None)
         elif attempt.approved_at is not None and await owned_cv(
@@ -439,6 +472,7 @@ async def _claim(database: UserDatabase, workspace_id: str) -> dict[str, Any] | 
             if await missing_setup(session, workspace_id, applicant):
                 attempt.status, attempt.reason_code = "needs_user", "setup_incomplete"
                 return None
+        cv_text, profile = await candidate_facts(session, workspace_id)
         attempt.status = "running"
         attempt.reason_code = None
         attempt.tries += 1
@@ -448,7 +482,8 @@ async def _claim(database: UserDatabase, workspace_id: str) -> dict[str, Any] | 
         return {
             "id": attempt.id, "claim_id": attempt.claim_id, "job_id": job.id, "url": job.url or "",
             "applicant": applicant, "answers": answers, "approved": approved is not None,
-            "cv_key": cv.object_storage_key, "cv_name": cv.filename, "cv_text": cv.extracted_text or "",
+            "cv_key": cv.object_storage_key, "cv_name": cv.filename, "cv_text": cv_text or "",
+            "profile": profile, "job": draft_job(job),
             "cover_letter": letter, "match_id": match.id if match else None,
             "context": await material_context(session, workspace_id, match) if match else None,
         }
@@ -495,7 +530,8 @@ async def _finish(database: UserDatabase, workspace_id: str, work: dict[str, Any
                 ApplyAttempt.claim_id == work["claim_id"],
             )
             .values(
-                status=result.status, reason_code=result.reason,
+                status=result.status,
+                reason_code="+".join(filter(None, (result.reason, work.get("letter_code")))) or None,
                 questions_json=json.dumps(result.questions), lease_expires_at=None,
             )
         )
@@ -520,21 +556,50 @@ async def set_stage(
         record.notes = notes
     if stage not in ("saved", "withdrawn") and record.applied_at is None:
         record.applied_at = utc_now()
+    # onupdate skips a save that changes no column, but any save counts as activity.
+    record.updated_at = utc_now()
     await session.flush()
     return record
 
 
-async def _write_cover_letter(database, custody, workspace_id, work) -> str:
-    """Generate with the user's own key; without one the form decides if it is needed."""
-    if work["cover_letter"] or custody is None or work["context"] is None:
-        return work["cover_letter"]
-    try:
-        client = await workspace_provider(database, custody, workspace_id)
-        letter = await MaterialGenerator(client, work["cv_text"]).generate_material(
-            kind="cover_letter", **work["context"]
-        )
-    except ProviderError:
-        return ""
+def split_reason(stored: str | None) -> tuple[str | None, str | None]:
+    """Return why an attempt stopped, and why its cover letter was not used.
+
+    Both share one column, as in ``questions+letter_key``.
+    """
+    codes = (stored or "").split("+")
+    letter = next((code for code in codes if code.startswith("letter_")), None)
+    return next((code for code in codes if code and code != letter), None), letter
+
+
+async def _write_cover_letter(database, custody, workspace_id, work) -> tuple[str, str | None]:
+    """Return a letter that may be sent unread, or no letter and the reason.
+
+    Without one the form decides if it is needed. A stored letter is checked too:
+    it may be an earlier one that was refused, or written before the CV changed.
+    """
+    letter = work["cover_letter"]
+    if not letter:
+        if custody is None or work["context"] is None:
+            return "", None
+        try:
+            letter = await _generate_cover_letter(database, custody, workspace_id, work)
+        except ProviderError as exc:
+            return "", {409: "letter_key", 429: "letter_quota"}.get(exc.status_code, "letter_failed")
+    warnings, = await check_off_loop(
+        [(letter, work["job"], "cover_letter")], work["cv_text"], work["profile"]
+    )
+    if warnings:
+        return "", "letter_unsupported"
+    return letter, None
+
+
+async def _generate_cover_letter(database, custody, workspace_id, work) -> str:
+    """Write a letter with the user's own key and keep it for the user to read."""
+    client = await workspace_provider(database, custody, workspace_id)
+    letter = await MaterialGenerator(client, work["cv_text"]).generate_material(
+        kind="cover_letter", **work["context"]
+    )
     async with database.transaction(workspace_id) as session:
         session.add(MaterialRecord(
             workspace_id=workspace_id, kind="cover_letter", title=letter["title"],
@@ -543,10 +608,11 @@ async def _write_cover_letter(database, custody, workspace_id, work) -> str:
     return letter["content"]
 
 
-async def _cover_letter(database, custody, workspace_id, work) -> str:
+async def _cover_letter(database, custody, workspace_id, work) -> tuple[str, str | None]:
     """The only caller of ``_write_cover_letter``, for sending and for reviews."""
     if work.get("approved"):
-        return work["cover_letter"]  # sent as it was shown, even without a letter
+        # Sent as it was shown, even without a letter or with warnings: the user read them.
+        return work["cover_letter"], None
     return await _write_cover_letter(database, custody, workspace_id, work)
 
 
@@ -562,7 +628,7 @@ async def run_next_attempt(
     if work is None:
         return None
     try:
-        cover_letter = await _cover_letter(database, custody, workspace_id, work)
+        cover_letter, work["letter_code"] = await _cover_letter(database, custody, workspace_id, work)
         # The browser replaces these with the values the form really took.
         work["written"] = {
             "applicant": work["applicant"], "answers": work["answers"], "cover_letter": cover_letter,

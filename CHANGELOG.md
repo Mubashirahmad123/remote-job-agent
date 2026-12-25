@@ -1,5 +1,26 @@
 # CHANGELOG.md
 
+## 2026-12-25 — user product: features from `FEATURE_IDEAS.md`
+
+Run `python setup_user_db.py` again (migrations `0011` and `0012`), then restart
+the API and the worker.
+
+- Each evaluated job shows the skills from your profile it asks for, and the ones
+  you have not confirmed.
+- Tracker: a reminder after 7 quiet days in "applied", and "I followed up" adds a
+  dated note.
+- "Still open?": saved jobs on Greenhouse, Lever, Ashby and Workable are checked
+  daily. Auto-Apply and the daily email skip jobs no longer listed. A failed
+  check or a missing company board never closes a job.
+- Opt-in daily email with new matches, off by default, with a link that stops it.
+- Download any draft as PDF or Word.
+- Teamtailor career pages can be searched. Applying there stays manual.
+- Sign-in: limits per address as well as per account, and one use per emailed
+  link. A password reset also stops a sign-in already in progress. Sign-up and
+  reset answers no longer reveal by their timing whether an account exists.
+- The API and worker refuse a database login that ignores workspace isolation.
+- Add a threat model, an operations guide, and decision records 0006 to 0009.
+
 ## 2026-12-25 — user product: data download and account deletion
 
 - Settings: "Download my data" gives a ZIP, and "Delete my account" removes the

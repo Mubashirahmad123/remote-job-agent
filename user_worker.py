@@ -1,4 +1,4 @@
-"""Background worker for the user product: emails, daily scrapes and Auto-Apply.
+"""Background worker for the user product: emails, Auto-Apply, job checks and daily scrapes.
 
     python user_worker.py          # keep running
     python user_worker.py --once   # one pass, then exit
@@ -19,10 +19,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from api.routers.user_auto_apply import server_enabled
-from api.user_product import cv_files
+from api.user_product import cv_files, job_checks
 from api.user_product.apply_service import automation, prepare_review, queue_matches, run_next_attempt
 from api.user_product.database import UserDatabase
 from api.user_product.email_outbox import deliver_lifecycle_email_outbox
+from api.user_product.match_digest import deliver_match_digest
 from api.user_product.models import Workspace, WorkspaceScrapeRun, utc_now
 from api.user_product.scrape_service import (
     create_scrape_run, execute_user_scrape, fail_stale_runs, latest_profile, workspace_adapters,
@@ -74,6 +75,7 @@ async def run_once(database: UserDatabase, *, sender=None, custody=None,
             await deliver_lifecycle_email_outbox(
                 database, sender, workspace_id=workspace_id, max_messages=3
             )
+            await deliver_match_digest(database, sender, workspace_id=workspace_id)
 
     async def apply(workspace_id: str) -> None:
         if not server_enabled():
@@ -85,13 +87,18 @@ async def run_once(database: UserDatabase, *, sender=None, custody=None,
             print(f"[user-worker] application attempt: {outcome}", flush=True)
         await prepare_review(database, custody, workspace_id)
 
+    checks = job_checks.Turn()
+
+    async def check(workspace_id: str) -> None:
+        await job_checks.recheck_jobs(database, workspace_id, checks)
+
     async def scrape(workspace_id: str) -> None:
         await _daily_scrape(
             database, workspace_id, PUBLIC_BOARD_ADAPTERS if adapters is None else adapters
         )
 
     # Quick work for everyone first, so one slow search delays no one's email.
-    for step in (email, apply, scrape):
+    for step in (email, apply, check, scrape):
         for workspace_id in workspaces:
             try:
                 await step(workspace_id)

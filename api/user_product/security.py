@@ -40,5 +40,6 @@ def clear_browser_session(response: Response, *, secure: bool) -> None:
 def require_csrf(request: Request) -> None:
     cookie = request.cookies.get(USER_CSRF_COOKIE) or ""
     provided = request.headers.get("X-CSRF-Token") or ""
-    if not cookie or not provided or not hmac.compare_digest(cookie, provided):
+    # Bytes, because compare_digest raises on text that is not ASCII.
+    if not cookie or not provided or not hmac.compare_digest(cookie.encode(), provided.encode()):
         raise HTTPException(status_code=403, detail="CSRF validation failed")
