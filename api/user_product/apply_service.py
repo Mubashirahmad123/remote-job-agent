@@ -360,6 +360,8 @@ async def set_stage(
         record.notes = notes
     if stage not in ("saved", "withdrawn") and record.applied_at is None:
         record.applied_at = utc_now()
+    # onupdate skips a save that changes no column, but any save counts as activity.
+    record.updated_at = utc_now()
     await session.flush()
     return record
 
