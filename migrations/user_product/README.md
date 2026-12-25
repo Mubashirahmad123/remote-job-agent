@@ -40,7 +40,12 @@ run it locally, apply the migrations with `USER_DATABASE_URL`, then set
 removes uniquely named fixture roles and account/workspace records. SQLite
 unit/API tests are not evidence of PostgreSQL RLS behavior.
 
-`job_observations` and `match_evidence` are immutable snapshots. An evaluation
+`profile_versions`, `job_observations` and `match_evidence` are immutable. A
+trigger refuses every update, and every delete unless the transaction sets
+`app.delete_workspace` to that row's workspace. Only account deletion does this.
+`tests/test_user_product_account_api.py` checks it with the same test database.
+
+`job_observations` and `match_evidence` are snapshots. An evaluation
 run records its state and source profile version; each result references the
 exact job observation and profile version. Material records are workspace
 scoped and reviewable. Drafts use only the workspace's own provider key and never

@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from api.routers.user_auto_apply import server_enabled
+from api.user_product import cv_files
 from api.user_product.apply_service import automation, queue_matches, run_next_attempt
 from api.user_product.database import UserDatabase
 from api.user_product.email_outbox import deliver_lifecycle_email_outbox
@@ -50,9 +51,21 @@ async def _daily_scrape(database: UserDatabase, workspace_id: str, adapters: dic
     await execute_user_scrape(database, workspace_id, run_id, sources)
 
 
+async def finish_deletions(database: UserDatabase) -> None:
+    """Settle CV folders left by a deletion that was stopped half way."""
+    for workspace_id, folder in cv_files.interrupted_deletions():
+        async with database.transaction() as session:
+            kept = await session.get(Workspace, workspace_id) is not None
+        await asyncio.to_thread(cv_files.restore if kept else cv_files.purge, folder)
+
+
 async def run_once(database: UserDatabase, *, sender=None, custody=None,
                    adapters: dict | None = None, **submit) -> None:
     """Give every workspace one bounded turn."""
+    try:
+        await finish_deletions(database)
+    except OSError as exc:
+        print(f"[user-worker] CV folder clean-up failed: {type(exc).__name__}", flush=True)
     async with database.transaction() as session:
         workspaces = list(await session.scalars(select(Workspace.id).order_by(Workspace.created_at)))
 

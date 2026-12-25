@@ -135,3 +135,61 @@ test('every control in the new sections has a name', async () => {
   }
   page.close();
 });
+
+async function bootSettings(answer) {
+  const dom = new JSDOM(read('user-settings.html'), {
+    url: 'https://app.example.test/user-settings.html', runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  const posts = [];
+  const confirms = [];
+  window.document.cookie = 'rja_user_csrf=token; Path=/';
+  window.confirm = (text) => { confirms.push(text); return bootSettings.confirm; };
+  window.URL.createObjectURL = () => 'blob:data';
+  window.URL.revokeObjectURL = () => {};
+  window.HTMLAnchorElement.prototype.click = function () { posts.push(['saved', this.download]); };
+  window.fetch = async (url, options) => {
+    if (options.method !== 'POST') return { ok: true, status: 200, json: async () => ({ data: [] }) };
+    posts.push([url, options.body, options.headers['X-CSRF-Token']]);
+    return { json: async () => ({ detail: 'That password is not correct.' }), blob: async () => 'zip', ...answer };
+  };
+  window.eval(read('js/user-settings.js'));
+  const $ = (id) => window.document.getElementById(id);
+  await waitFor(() => $('sessionState').textContent === 'No active sessions found.');
+  return { window, posts, confirms, $, close: () => window.close() };
+}
+
+test('settings download the user data as a file', async () => {
+  const page = await bootSettings({ ok: true, status: 200 });
+  page.$('exportData').click();
+  await waitFor(() => page.$('exportStatus').dataset.kind === 'success');
+  assert.deepEqual(page.posts, [[`${API}/account/export`, '{}', 'token'], ['saved', 'job-agent-data.zip']]);
+  page.close();
+});
+
+test('deleting an account needs the password and a confirmation', async () => {
+  const page = await bootSettings({ ok: true, status: 204 });
+  const form = page.$('deleteForm');
+  submit(page, form);
+  assert.equal(page.$('deleteStatus').textContent, 'Enter your password.');
+  form.elements.password.value = 'secret';
+  bootSettings.confirm = false;
+  submit(page, form);
+  assert.equal(page.confirms.length, 1);
+  assert.equal(page.posts.length, 0, 'nothing is sent without confirmation');
+  bootSettings.confirm = true;
+  submit(page, form);
+  await waitFor(() => page.window.document.querySelector('.ua-panel h2').textContent === 'Your account is deleted');
+  assert.deepEqual(page.posts, [[`${API}/account/delete`, '{"password":"secret"}', 'token']]);
+  page.close();
+});
+
+test('a refused deletion says why and keeps the page', async () => {
+  const page = await bootSettings({ ok: false, status: 403 });
+  bootSettings.confirm = true;
+  page.$('deleteForm').elements.password.value = 'wrong';
+  submit(page, page.$('deleteForm'));
+  await waitFor(() => page.$('deleteStatus').textContent === 'That password is not correct.');
+  assert.equal(page.$('deleteForm').elements.password.value, '');
+  page.close();
+});

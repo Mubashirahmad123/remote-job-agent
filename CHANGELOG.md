@@ -1,5 +1,19 @@
 # CHANGELOG.md
 
+## 2026-12-25 — user product: data download and account deletion
+
+- Settings: "Download my data" gives a ZIP, and "Delete my account" removes the
+  account, all its records and its CV files after a password check.
+- Migration `0010_account_deletion`: run `python setup_user_db.py` again and
+  restart the API and the worker. Until then deletion fails and changes nothing.
+- Deletion is refused while an application is being sent. CV files are removed
+  only after the records are gone, and come back if that step fails.
+- Auto-Apply uses only a job's latest evaluation; an older, higher score no
+  longer counts. "Evaluate" now reads the job description, as the search does.
+- Add `FEATURE_IDEAS.md`.
+- A sign-in during a deletion is refused normally instead of failing with a
+  database deadlock.
+
 ## 2026-12-25 — user product: job search and matching on real data
 
 - Read the countries each board states, so a job can be a confirmed match.

@@ -119,6 +119,7 @@ kill-switch and human review (`api/safety.py`). No skill overrides either rule.
 
 | Work item | Status | Where | Load first |
 |---|---|---|---|
+| Data download and account deletion (§2, §5) | done; retention and backup rules missing | `api/user_product/account_data.py`, `api/routers/user_account.py` | `secure-coding`, `supabase-postgres-best-practices`, `tdd-workflow` |
 | Two-workspace isolation tests (§5) | partial: no Object Storage tests | `tests/test_user_product_postgres.py` | `testing-strategy`, gap: `tenant-isolation` |
 | Full browser flow for two users (§5) | partial | `tests/e2e/user-lifecycle.test.mjs` | `e2e-testing`, `webapp-testing` |
 | Docker and OCI deployment (§4) | missing for the user product | `docker-compose.yml`, `Dockerfile`, `deploy/` | `docker-compose-patterns`, gap: `oci-services` |

@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from api.user_product import cv_files
 from api.user_product.apply_browser import ApplyResult, submit_application
@@ -115,12 +116,26 @@ def _suitable(settings: WorkspaceAutomation, workspace_id: str):
     """Select job, URL and score for matches the current settings and profile allow.
 
     ``fail`` never qualifies; ``unknown`` only when the user chose to include it.
+    Only a job's latest evaluation counts, so an older, higher score cannot win.
     """
     newest = (
         select(ProfileVersion.id)
         .where(ProfileVersion.workspace_id == workspace_id)
         .order_by(ProfileVersion.version.desc())
         .limit(1)
+        .scalar_subquery()
+    )
+    other = aliased(MatchEvidence)
+    latest = (
+        select(other.id)
+        .where(
+            other.workspace_id == workspace_id,
+            other.job_id == JobObservation.id,
+            other.profile_version_id == newest,
+        )
+        .order_by(other.created_at.desc(), other.id.desc())
+        .limit(1)
+        .correlate(JobObservation)
         .scalar_subquery()
     )
     allowed = ["pass", "unknown"] if settings.include_unknown else ["pass"]
@@ -130,7 +145,7 @@ def _suitable(settings: WorkspaceAutomation, workspace_id: str):
         .where(
             JobObservation.workspace_id == workspace_id,
             MatchEvidence.workspace_id == workspace_id,
-            MatchEvidence.profile_version_id == newest,
+            MatchEvidence.id == latest,
             MatchEvidence.eligibility.in_(allowed),
             MatchEvidence.fit_score >= settings.min_fit_score,
         )

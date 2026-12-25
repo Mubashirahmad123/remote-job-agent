@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_product.models import Account, AccountToken, UserSession, Workspace, utc_now
@@ -187,8 +187,12 @@ async def resolve_session(session: AsyncSession, *, raw_token: str) -> SessionId
     if found is None:
         return None
     active, account = found
-    active.last_seen_at = now
-    await session.flush()
+    seen = await session.execute(
+        update(UserSession).where(UserSession.id == active.id).values(last_seen_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if seen.rowcount == 0:  # ended or deleted by another request meanwhile
+        return None
     return SessionIdentity(
         account_id=account.id,
         workspace_id=active.workspace_id,

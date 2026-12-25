@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -29,6 +31,8 @@ CV_TYPES = {
 }
 MAX_PDF_PAGES = 50
 MAX_DOCX_EXPANDED_BYTES = 50 * 1024 * 1024
+
+_ASIDE = ".deleted-"
 
 
 def extract_text(body: bytes, extension: str) -> str:
@@ -98,3 +102,32 @@ def store(key: str, body: bytes) -> None:
 
 def delete(key: str) -> None:
     _path(key).unlink(missing_ok=True)
+
+
+def set_aside(workspace_id: str) -> Path | None:
+    """Move one workspace's CV folder out of use in a single step, so it can be undone."""
+    folder = _path(workspace_id)
+    if folder.parent != _path("."):  # never the storage root or a nested path
+        raise ValueError("not a workspace folder")
+    if not folder.exists():
+        return None
+    return folder.rename(folder.with_name(f"{_ASIDE}{int(time.time())}-{workspace_id}"))
+
+
+def restore(aside: Path) -> None:
+    aside.rename(aside.with_name(aside.name.split("-", 2)[2]))
+
+
+def purge(aside: Path) -> None:
+    shutil.rmtree(aside)
+
+
+def interrupted_deletions(older_than_seconds: int = 3600) -> list[tuple[str, Path]]:
+    """Folders a stopped process left set aside, as (workspace id, folder)."""
+    found = []
+    root = _path(".")
+    for folder in root.glob(f"{_ASIDE}*") if root.exists() else ():
+        _, since, workspace_id = folder.name.split("-", 2)
+        if time.time() - int(since) > older_than_seconds:
+            found.append((workspace_id, folder))
+    return found

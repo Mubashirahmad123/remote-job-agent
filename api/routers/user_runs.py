@@ -63,7 +63,7 @@ async def evaluate_stored_jobs(
         profile_policy = json.loads(profile.policy_json)
         job_inputs = [
             {"id": job.id, "title": job.title, "company": job.company,
-             "facts": json.loads(job.facts_json)}
+             "description": job.description, "facts": json.loads(job.facts_json)}
             for job in jobs
         ]
         run = await repository.create_run(profile_version_id=profile_id)

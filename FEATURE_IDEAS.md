@@ -1,0 +1,101 @@
+# Feature ideas
+
+What we added, what comparable projects have that we do not, and what to build
+next. Researched on 2026-12-25 from project source code, official product pages
+and review sites. Two products share this repository and are never merged:
+
+- **User product** (`feat/users`): other people sign up and use their own AI keys.
+- **Personal agent** (`main`): the owner's own search, with keys in `.env`.
+
+## 1. Added to the user product so far
+
+Sign-up, profile, CV upload, job search on public and company boards, country
+eligibility, fit score, CV and cover-letter drafts, interview notes, tracker,
+Auto-Apply on Greenhouse, Lever, Ashby and Workable, encrypted AI keys, data
+download, and account deletion. Details: `USER_PRODUCT.md` §6.
+
+## 2. User product: what others have and we do not
+
+Size: S is under a day, M a few days, L weeks, for one developer.
+
+| # | Feature | Seen in | What we have today | Size | State |
+|---|---|---|---|---|---|
+| 1 | Skill gap: matched and missing skills per job | career-ops, Resume-Matcher, Jobright, Jobscan | matched skills, only inside a sentence | M | next |
+| 2 | Check that a draft adds nothing missing from the CV | ai-job-apply, ApplyPilot | an instruction to the AI, and a check for blanks | M | next |
+| 3 | Follow-up reminders | career-ops, Resume-Matcher, ai-job-apply | the applied date, unused | S | next |
+| 4 | Review before sending, and a record of what was sent | career-ops, Simplify, Huntr | automatic sending only | M | planned |
+| 5 | "Still open?", old and reposted job warnings | AIHawk, JobNavigator, career-ops | noticed only while applying | M | planned |
+| 6 | Email with new matches | JobNavigator, Jobright | a daily search that tells nobody | M | planned |
+| 7 | Tailored CV as PDF, attached after approval | Resume-Matcher, ai-job-apply | plain text; the uploaded CV is sent | M | after 2 and 4 |
+| 8 | CV readability and keyword report | Resume-Matcher, Jobscan | none | M | after 1 |
+| 9 | Interview rounds, contacts, calendar file | jobsync, career-ops | one stage and notes | M | later |
+| 10 | More company boards: Recruitee, SmartRecruiters, Teamtailor | JobNavigator | four boards | S each | later |
+| 11 | Response rate by source and role | career-ops | none | S | needs real applications |
+| 12 | Browser extension | jobsync, JobNavigator, Simplify | none | L | not now |
+| 13 | Status updates from the user's mailbox | JobNavigator, ai-job-search | none | L | not now: sensitive access |
+
+An idea of our own, not found in the tools checked: **"Can I do this job from
+India?"** with the quoted text, time-zone overlap and employment type.
+
+Rules for building these:
+
+- 1: a missing skill is a question for the user, never added to the CV.
+- 2: compare numbers, dates, employers and skills with the CV. It lowers the
+  risk of invented facts; it cannot prove a draft is true.
+- 4: the owner decided that Auto-Apply may send by itself. Review is offered as
+  a setting; making it the default needs the owner's decision.
+- 5: a failed check means "unknown", never "closed".
+- 6: opt-in, with a way to stop it. It needs working email delivery.
+- 7: nothing AI-written is attached without the user's approval.
+
+## 3. Personal agent (`main`): ideas
+
+It already has follow-up dates, freshness in the ranking, semantic matching,
+one-page CV PDFs and a tracker. These would add the most. None is built, and
+they belong on a branch from `main`.
+
+| # | Feature | Why | Size |
+|---|---|---|---|
+| 1 | Telegram or email message with the day's best jobs | The scheduler finds jobs, but you must open the sheet or dashboard | S |
+| 2 | Real missing-skills list | The job drawer has a place for it, but it is always empty | S |
+| 3 | "Still open?" check before preparing documents | Saves AI quota on closed jobs | S |
+| 4 | Fact check on generated CVs and letters | Only the AI instruction prevents invented facts today | M |
+| 5 | Interview preparation from the job and your CV | The tracker knows about interviews but does not help with them | S |
+| 6 | Reminder when a follow-up is due | Dates are stored but nothing tells you | S |
+| 7 | Response rate by board, role and CV version | Shows which boards and which CV work | S |
+| 8 | Repost and old-job warning | The same job posted again for months is often not real | S |
+| 9 | Salary in one currency, with a minimum filter | Salaries are stored as free text | M |
+
+Suggested order: 1, 2, 3, 5, 4.
+
+## 4. Not to copy
+
+- CAPTCHA solving, disguised browsers, proxies, or creating employer accounts.
+- Automated applying on LinkedIn or Indeed: their terms forbid it, and the
+  user's account is at risk.
+- Mass applying. Tools that sell volume have the worst reviews: JobCopilot 1.6
+  and LazyApply 2.1 on Trustpilot, against 4.7 for Jobright (not verified).
+- Invented experience, guessed visa answers, or a promise of interviews.
+
+Licences: career-ops, ai-job-search, jobsync, JobNavigator and AIHawk are MIT;
+Resume-Matcher and ai-job-apply are Apache-2.0. Their code may be reused with
+the notices kept. ApplyPilot is AGPL-3.0: do not copy its code. This is not
+legal advice.
+
+## 5. Sources
+
+- [career-ops](https://github.com/career-ops-hq/career-ops),
+  [ai-job-search](https://github.com/ai-job-search-dev/ai-job-search),
+  [jobsync](https://github.com/Gsync/jobsync),
+  [JobNavigator](https://github.com/vesaias/JobNavigator),
+  [Resume-Matcher](https://github.com/srbhr/Resume-Matcher),
+  [ai-job-apply](https://github.com/ajstars1/ai-job-apply),
+  [ApplyPilot](https://github.com/Pickle-Pixel/ApplyPilot),
+  [AIHawk](https://github.com/feder-cr/Jobs_Applier_AI_Agent)
+- [Jobright](https://jobright.ai/), [Huntr pricing](https://huntr.co/pricing),
+  [Simplify features](https://help.simplify.jobs/articles/5623502-whats-included-in-simplify-features-and-pricing)
+- [LinkedIn on automated tools](https://www.linkedin.com/help/linkedin/answer/a1341387),
+  [Indeed terms, India](https://in.indeed.com/legal?hl=en)
+- Trustpilot: [JobCopilot](https://uk.trustpilot.com/review/jobcopilot.com),
+  [LazyApply](https://www.trustpilot.com/review/lazyapply.com),
+  [Jobright](https://www.trustpilot.com/review/jobright.ai)

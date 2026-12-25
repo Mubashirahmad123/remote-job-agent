@@ -107,17 +107,20 @@ async def request_password_reset(
     """Issue reset email without revealing whether an account exists."""
     _rate_limit(_signup_limiter, request, body.email)
     workspace_id = None
-    async with database.transaction() as session:
-        found = await find_account_workspace(session, email=body.email)
-        if found is not None:
-            account, workspace = found
-            await enqueue_lifecycle_email(
-                session,
-                account_id=account.id,
-                workspace_id=workspace.id,
-                purpose="reset_password",
-            )
-            workspace_id = workspace.id
+    try:
+        async with database.transaction() as session:
+            found = await find_account_workspace(session, email=body.email)
+            if found is not None:
+                account, workspace = found
+                await enqueue_lifecycle_email(
+                    session,
+                    account_id=account.id,
+                    workspace_id=workspace.id,
+                    purpose="reset_password",
+                )
+                workspace_id = workspace.id
+    except IntegrityError:
+        workspace_id = None  # the account was deleted meanwhile; answer as for no account
     if workspace_id is not None:
         await deliver_workspace_lifecycle_emails(
             database, email_sender, workspace_id=workspace_id
@@ -152,9 +155,12 @@ async def login(
         account, workspace = authenticated
         if not account.is_email_verified:
             raise HTTPException(status_code=403, detail="Verify your email before signing in")
-        raw_session, identity = await issue_session(
-            session, account=account, workspace=workspace, ttl_hours=_session_ttl_hours()
-        )
+        try:
+            raw_session, identity = await issue_session(
+                session, account=account, workspace=workspace, ttl_hours=_session_ttl_hours()
+            )
+        except IntegrityError as exc:  # the account was deleted during this sign-in
+            raise HTTPException(status_code=401, detail="Invalid email or password") from exc
     set_browser_session(response, raw_session=raw_session, ttl_hours=_session_ttl_hours(), secure=cookie_secure(request))
     return {"data": {"account_id": identity.account_id, "workspace_id": identity.workspace_id,
                      "email": identity.email, "email_verified": True, "expires_at": identity.expires_at}}

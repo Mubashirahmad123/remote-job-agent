@@ -305,3 +305,21 @@ def test_profile_save_failure_is_not_reported_as_success():
     assert "eligibility_requirements" in script
     assert "preferred_timezones" in script
     assert "localStorage" not in script
+
+
+def test_manual_evaluation_reads_the_job_description(tmp_path):
+    database, _app, clients = _app_and_clients(tmp_path)
+    try:
+        client = clients["a"]
+        _save_profile(client, "a")
+        scores = []
+        for description in ("Friendly team.", "You will write Python every day."):
+            job = client.post("/api/user/v1/jobs", headers=_csrf(client, "a"), json={
+                "title": "Engineer", "company": "Acme", "description": description, "facts": {}})
+            run = client.post("/api/user/v1/runs/evaluate", headers=_csrf(client, "a"),
+                              json={"job_ids": [job.json()["data"]["id"]]}).json()["data"]
+            match = client.get(f"/api/user/v1/runs/{run['id']}/matches").json()["data"][0]
+            scores.append(match["fit_score"])
+        assert scores[1] > scores[0]
+    finally:
+        asyncio.run(database.dispose())

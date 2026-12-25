@@ -46,5 +46,45 @@
     });
   }
   async function load() { try { var response = await fetch('/api/user/v1/settings/integrations', {credentials: 'same-origin'}); if (response.status === 401) { window.location.replace('/user-login.html'); return; } var data = (await response.json()).data; renderProviders(data); state.textContent = data.length ? 'Connected: ' + data.map(function (x) { return x.provider; }).join(', ') + '. Keys remain hidden.' : 'No provider keys are connected yet.'; } catch (_) { state.textContent = 'Provider status is currently unavailable.'; } loadSessions(); }
+  function say(id, text, kind) { var line = document.getElementById(id); line.textContent = text; line.dataset.kind = kind || 'error'; }
+  function accountPost(path, body) {
+    return fetch('/api/user/v1/account/' + path, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf()}, body: JSON.stringify(body || {})});
+  }
+  document.getElementById('exportData').addEventListener('click', async function (event) {
+    var control = event.currentTarget;
+    control.disabled = true;
+    say('exportStatus', 'Preparing your download…', 'info');
+    try {
+      var response = await accountPost('export');
+      if (response.status === 401) { window.location.replace('/user-login.html'); return; }
+      if (!response.ok) { say('exportStatus', await detail(response, 'Your data could not be prepared.')); return; }
+      var link = document.createElement('a');
+      link.href = window.URL.createObjectURL(await response.blob());
+      link.download = 'job-agent-data.zip';
+      link.click();
+      window.setTimeout(function () { window.URL.revokeObjectURL(link.href); }, 60000);
+      say('exportStatus', 'Your download has started.', 'success');
+    } catch (_) { say('exportStatus', 'Cannot reach the server. Please try again.'); } finally { control.disabled = false; }
+  });
+  document.getElementById('deleteForm').addEventListener('submit', async function (event) {
+    event.preventDefault();
+    var field = event.currentTarget.elements.password, control = event.currentTarget.querySelector('button');
+    if (!field.value) { say('deleteStatus', 'Enter your password.'); field.focus(); return; }
+    if (!window.confirm('Delete your account and all your data? This cannot be undone.')) return;
+    control.disabled = true;
+    say('deleteStatus', 'Deleting your account…', 'info');
+    try {
+      var response = await accountPost('delete', {password: field.value});
+      if (response.status === 401) { window.location.replace('/user-login.html'); return; }
+      if (!response.ok) { say('deleteStatus', await detail(response, 'Your account was not deleted.')); return; }
+      var panel = document.querySelector('.ua-panel'), title = document.createElement('h2'), text = document.createElement('p');
+      title.textContent = 'Your account is deleted';
+      title.tabIndex = -1;
+      text.className = 'ua-intro';
+      text.textContent = 'Your data has been removed. You can close this page.';
+      panel.replaceChildren(title, text);
+      title.focus();
+    } catch (_) { say('deleteStatus', 'Cannot reach the server. Please try again.'); } finally { field.value = ''; control.disabled = false; }
+  });
   form.addEventListener('submit', async function (event) { event.preventDefault(); var provider = form.elements.provider.value, secret = form.elements.secret.value; if (!secret) { message('Enter a provider key.'); return; } button.disabled = true; message('Saving provider key…', 'success'); try { var response = await fetch('/api/user/v1/settings/integrations/' + encodeURIComponent(provider), {method: 'PUT', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf()}, body: JSON.stringify({secret: secret})}); form.elements.secret.value = ''; if (!response.ok) { var body = {}; try { body = await response.json(); } catch (_) {} message(body.detail || 'The provider key was not saved.'); return; } message('Provider key saved. Its value is hidden.', 'success'); await load(); } catch (_) { message('Cannot reach the server. Please try again.'); } finally { button.disabled = false; } }); load();
 }());

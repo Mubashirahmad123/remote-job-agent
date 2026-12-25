@@ -110,6 +110,7 @@ fieldset legend { padding: 0 .45rem; color: var(--ua-spruce); font-size: .9rem; 
 }
 .ua-submit:focus-visible, .ua-link:focus-visible { outline: 3px solid var(--ua-focus); outline-offset: 3px; }
 .ua-submit:disabled { opacity: .65; cursor: wait; }
+.ua-submit.ua-danger, .ua-submit.ua-danger:hover { background: var(--ua-alert); }
 .ua-submit:active, .ua-profile-back:active { transform: scale(.98); }
 .ua-profile-progress { margin: 0 0 .55rem; color: var(--ua-spruce); font-size: .9rem; font-weight: 650; }
 .ua-profile-progress-bar { display: block; width: 100%; height: .45rem; margin: 0 0 1.35rem; accent-color: var(--ua-spruce); }

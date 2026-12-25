@@ -453,11 +453,20 @@ deliberately not yet a deployable public product:
   and processes Auto-Apply for every workspace, each inside its own RLS context.
   State is in PostgreSQL, so it can be restarted at any time. Company career
   pages the user adds are searched along with the public boards.
+- **Data download and account deletion** (`api/routers/user_account.py`,
+  `account_data.py`, Settings page). The ZIP holds `data.json` and the CV files,
+  without AI keys, password or session hashes. Deletion needs the password. It
+  removes every row of that workspace in one transaction. The CV folder is set
+  aside first and removed after the commit, so a failure loses nothing; the
+  worker settles a deletion that was stopped half way. It is refused while an
+  application is being sent. Migration `0010` lets immutable
+  snapshots go only with their whole workspace. A test fails when a new table is
+  not covered. Not removed: applications already sent, delivered email, server
+  logs, database backups, and a key held in OCI Vault.
 - Email uses SMTP (`USER_SMTP_*`), OCI, or local mode, which prints links in the
   terminal.
 
-Not done yet: Object Storage, account deletion and data export, structured CV
-parsing, reading keys back from OCI Vault, per-workspace AI budgets, ADRs, threat
+Not done yet: Object Storage, a retention policy, structured CV parsing, reading keys back from OCI Vault, per-workspace AI budgets, ADRs, threat
 model, backup and restore procedure, and a production deployment (including the
 worker in Docker Compose). Real forms on all four sites were read without
 sending anything; **no real application has been submitted**, so live submission

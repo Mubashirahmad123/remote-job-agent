@@ -91,6 +91,16 @@ def world(tmp_path, monkeypatch):
                 return job.id, match.id
         return asyncio.run(insert())
 
+    def evaluate_again(job_id, eligibility="pass", fit=90, label="a"):
+        async def insert():
+            async with database.transaction(spaces[label]) as session:
+                repo = WorkspaceRecordsRepository(session, spaces[label])
+                run = await repo.create_run(profile_version_id=profiles[label])
+                await repo.add_match(
+                    run_id=run.id, job_id=job_id, profile_version_id=profiles[label],
+                    eligibility=eligibility, eligibility_reasons=[], fit_score=fit, fit_reasons=[])
+        asyncio.run(insert())
+
     def enable(label="a", **changes):
         body = {"auto_apply_enabled": True, "daily_scrape_enabled": False,
                 "applicant": APPLICANT, "authorize_submission": True, **changes}
@@ -112,7 +122,7 @@ def world(tmp_path, monkeypatch):
         return asyncio.run(turn()), calls
 
     yield types.SimpleNamespace(database=database, clients=clients, spaces=spaces, custody=custody,
-                                add_job=add_job, enable=enable, work=work, app=app)
+                                add_job=add_job, evaluate_again=evaluate_again, enable=enable, work=work, app=app)
     asyncio.run(database.dispose())
 
 
@@ -175,6 +185,23 @@ def test_only_suitable_supported_jobs_are_queued(world, job, settings, queued):
     world.add_job(**job)
     world.enable(**settings)
     assert (world.work()[0] == "submitted") is queued
+
+
+@pytest.mark.parametrize("newer", [{"fit": 40}, {"eligibility": "fail"}])
+def test_only_the_latest_evaluation_of_a_job_counts(world, newer):
+    job_id, _ = world.add_job()
+    world.enable()
+
+    async def queue():
+        async with world.database.transaction(world.spaces["a"]) as session:
+            await apply_service.queue_matches(session, world.spaces["a"])
+    asyncio.run(queue())
+    assert _attempts(world)[0]["status"] == "queued"
+    world.evaluate_again(job_id, **newer)
+    assert world.work() == (None, [])
+    assert _attempts(world) == []
+    world.evaluate_again(job_id)
+    assert world.work()[0] == "submitted"
 
 
 def test_daily_limit_counts_every_click(world):

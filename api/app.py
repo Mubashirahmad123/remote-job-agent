@@ -80,6 +80,7 @@ from api.routers import (
     stats,
     system,
     tracker,
+    user_account,
     user_auth,
     user_auto_apply,
     user_jobs,
@@ -350,6 +351,7 @@ _USER_PRODUCT_ROUTERS = (
     user_cv,
     user_auto_apply,
     user_tracker,
+    user_account,
 )
 
 
