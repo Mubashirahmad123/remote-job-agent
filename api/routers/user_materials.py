@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from api.errors import failure
 from api.ratelimit import RateLimiter
+from api.user_product import documents
 from api.user_product.apply_service import active_cv, material_context
 from api.user_product.auth import SessionIdentity
 from api.user_product.database import UserDatabase
@@ -28,6 +29,7 @@ router = APIRouter(
 
 
 _generation_limiter = RateLimiter(limit=30, window_seconds=3600)
+_download_limiter = RateLimiter(limit=60, window_seconds=3600)
 
 
 def _material_payload(record: Any) -> dict:
@@ -67,6 +69,48 @@ async def get_material(
             raise HTTPException(status_code=404, detail="Material not found")
         payload = _material_payload(record)
     return {"data": payload}
+
+
+@router.get("/{material_id}/download")
+async def download_material(
+    material_id: str,
+    file_format: Literal["pdf", "docx"] = Query(alias="format"),
+    identity: SessionIdentity = Depends(require_user_identity),
+    database: UserDatabase = Depends(get_user_database),
+) -> Response:
+    """Return one draft as a file for the user to check; nothing is sent anywhere."""
+    decision = _download_limiter.allow(identity.workspace_id)
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=429, detail="Too many downloads this hour. Try again later.",
+            headers={"Retry-After": str(decision.retry_after)},
+        )
+    async with database.transaction(identity.workspace_id) as session:
+        record = await WorkspaceRecordsRepository(
+            session, identity.workspace_id
+        ).material(material_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Material not found")
+        kind, title, content = record.kind, record.title, record.content
+    try:
+        data = await documents.render_off_loop(kind, content, file_format)
+    except documents.DocumentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        # Only the type: a library's message can quote the draft.
+        raise failure(
+            "Document download", RuntimeError(type(exc).__name__), status_code=500
+        ) from None
+    name = documents.file_name(kind, title, file_format)
+    return Response(
+        data,
+        media_type=documents.MEDIA_TYPES[file_format],
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post("", status_code=201)

@@ -286,6 +286,38 @@ test('the career page field says which sites are searched and which are only sea
   page.close();
 });
 
+test('a draft downloads as PDF or Word, and a refusal is explained', async () => {
+  const draft = { id: 'm/1', kind: 'resume', title: 'Resume <b>x</b>', content: 'Asha' };
+  const page = boot({ '/materials': [draft] });
+  const { window } = page;
+  const saved = [];
+  window.URL.createObjectURL = () => 'blob:data';
+  window.URL.revokeObjectURL = () => {};
+  window.HTMLAnchorElement.prototype.click = function () { saved.push(this.download); };
+  const list = await waitFor(() => page.$('draftList').children.length === 1 && page.$('draftList'));
+  const buttons = [...list.querySelectorAll('button')];
+  assert.deepEqual(buttons.map((node) => node.textContent), ['Copy text', 'Download PDF', 'Download Word']);
+  assert.deepEqual(buttons.slice(1).map((node) => node.getAttribute('aria-label')),
+    ['Download PDF: Resume <b>x</b>', 'Download Word: Resume <b>x</b>']);
+  assert.equal(list.querySelector('b'), null);
+
+  const asked = [];
+  let answer = { ok: true, status: 200, headers: { get: () => 'attachment; filename="resume-x.pdf"' }, blob: async () => 'file' };
+  window.fetch = async (url) => { asked.push(url); return answer; };
+  buttons[1].click();
+  await waitFor(() => saved.length === 1);
+  assert.deepEqual([asked, saved], [[`${API}/materials/m%2F1/download?format=pdf`], ['resume-x.pdf']]);
+  assert.match(page.$('draftStatus').textContent, /Check every fact/);
+
+  answer = { ok: false, status: 422, json: async () => ({ detail: 'Download Word instead.' }) };
+  buttons[2].click();
+  await waitFor(() => page.$('draftStatus').textContent === 'Download Word instead.');
+  assert.equal(asked[1], `${API}/materials/m%2F1/download?format=docx`);
+  assert.equal(saved.length, 1);
+  assert.equal(buttons[2].disabled, false);
+  page.close();
+});
+
 test('every control in the new sections has a name', async () => {
   const page = boot({ '/tracker': [{ job_id: 'j1', title: 'T', company: 'C', url: null, stage: 'applied', notes: '' }] });
   await waitFor(() => page.$('trackerList').children.length === 1);

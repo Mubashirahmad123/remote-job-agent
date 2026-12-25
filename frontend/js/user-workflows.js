@@ -53,7 +53,7 @@
     return node;
   }
   /** Returns the response body, or throws an Error whose message can be shown. */
-  async function call(path, method, body, raw) {
+  async function call(path, method, body, raw, asFile) {
     var options = {method: method || 'GET', credentials: 'same-origin', headers: {}};
     if (method) options.headers['X-CSRF-Token'] = csrf();
     if (raw) options.body = raw;
@@ -72,6 +72,7 @@
       throw new Error('Sign in again.');
     }
     if (response.status === 204) return null;
+    if (asFile && response.ok) return response;
     var data = null;
     try { data = await response.json(); } catch (_) { /* handled below */ }
     if (response.ok) return data;
@@ -181,6 +182,20 @@
     loadApply();
   });
 
+  function downloadButton(draft, format, text) {
+    return button(text, text + ': ' + draft.title, function (event) {
+      during(event.currentTarget, byId('draftStatus'), 'Preparing your file…', async function () {
+        var response = await call('/materials/' + encodeURIComponent(draft.id) + '/download?format=' + format, undefined, undefined, undefined, true);
+        var name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '');
+        var link = make('a');
+        link.href = window.URL.createObjectURL(await response.blob());
+        link.download = name ? name[1] : 'draft.' + format;
+        link.click();
+        window.setTimeout(function () { window.URL.revokeObjectURL(link.href); }, 60000);
+        say(byId('draftStatus'), 'Your download has started. Check every fact before you send it.', 'success');
+      });
+    });
+  }
   async function loadDrafts() {
     var body = await call('/materials');
     var container = byId('draftList');
@@ -198,6 +213,8 @@
           say(byId('draftStatus'), 'Your browser blocked copying. Select the text instead.');
         }
       }));
+      content.appendChild(downloadButton(draft, 'pdf', 'Download PDF'));
+      content.appendChild(downloadButton(draft, 'docx', 'Download Word'));
       details.appendChild(content);
       container.appendChild(details);
     });
