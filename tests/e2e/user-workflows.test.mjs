@@ -216,6 +216,29 @@ test('a stage change waits for a follow-up being saved and keeps its line', asyn
   page.close();
 });
 
+test('removing an entry waits for its saves, so none can create it again', async () => {
+  const page = boot({ '/tracker': [DUE] });
+  await waitFor(() => page.$('trackerList').children.length === 1);
+  page.window.confirm = () => true;
+  const send = page.window.fetch;
+  let release;
+  const held = new Promise((done) => { release = done; });
+  page.window.fetch = async (...args) => {
+    const answer = await send(...args);
+    if (writes(page).length === 1) await held;
+    return answer;
+  };
+  const notes = page.$('trackerList').querySelector('textarea');
+  notes.dispatchEvent(new page.window.Event('change'));
+  notes.dispatchEvent(new page.window.Event('change'));
+  [...page.$('trackerList').querySelectorAll('button')].find((node) => node.textContent === 'Remove').click();
+  await waitFor(() => writes(page).length >= 1);
+  release();
+  await waitFor(() => writes(page).length === 3);
+  assert.deepEqual(writes(page).map((call) => call.method), ['PUT', 'PUT', 'DELETE']);
+  page.close();
+});
+
 test('removing the last due application clears the count', async () => {
   const page = boot({ '/tracker': [DUE] });
   await waitFor(() => page.$('trackerList').children.length === 1);

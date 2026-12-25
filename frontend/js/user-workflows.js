@@ -538,7 +538,10 @@
     var actions = make('div', 'ud-row-actions');
     actions.append(followed, stage, button('Remove', 'Stop tracking ' + jobName(entry), function (event) {
       if (!window.confirm('Stop tracking ' + jobName(entry) + '? Its notes are deleted.')) return;
-      during(event.currentTarget, status, '', async function () { await call(path, 'DELETE'); await loadTracker(); });
+      during(event.currentTarget, status, '', function () {
+        // After any queued save, which would otherwise create the entry again.
+        return inTurn(async function () { await call(path, 'DELETE'); await loadTracker(); });
+      });
     }, 'danger'));
     var wide = make('div', 'ud-row-wide');
     wide.appendChild(notes);
