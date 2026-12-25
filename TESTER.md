@@ -1,5 +1,19 @@
 # TESTER.md — Testing Guide
 
+## 2026-12-25 — features from `FEATURE_IDEAS.md`
+
+- Python suite in four parts: 2568 passed, 2 failed. The 2 need a git checkout and
+  pass in the repository.
+- PostgreSQL 17, login that obeys RLS: 291 passed, 4 skipped.
+- After the last two Auto-Apply fixes, only the affected files were rerun: review
+  (on PostgreSQL), automation, account and offline Chromium forms (26). All passed.
+- Dashboard e2e: 139 passed.
+- By hand on a temporary database: sign-in, job states, draft warnings, PDF and
+  Word, review, approve, refusal of a closed and of an already applied job, and
+  phone width. No worker ran and nothing was sent.
+- Not tried: draft check on real AI letters, daily email through a real mail
+  server, a real application.
+
 ## 2026-12-25 — user product: full flow on live job sites
 
 One sales test user with a sample CV, on Windows with local PostgreSQL. **No
