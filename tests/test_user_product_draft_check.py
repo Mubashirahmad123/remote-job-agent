@@ -158,13 +158,95 @@ def test_a_company_may_be_shortened_to_its_initials():
     assert check("I worked at Tata Consultancy Services.", cv="TCS, engineer") == []
 
 
+@pytest.mark.parametrize("draft", [
+    "I can start in 2 weeks.", "My notice period is 30 days.", "I am available with 3 months' notice.",
+    "I can start in March 2028.", "I am available 40 hours per week.", "I expect a salary of $90,000.", "My salary expectation is 90,000 USD.",
+    "I live 10 km from your office.", "I am based 45 minutes from your office.",
+    "I worked with 3 product teams.", "I work well in Agile teams.",
+    "I'm ready to work with Kubernetes in this role.",
+])
+def test_honest_practical_details_are_not_reported(draft):
+    assert check(draft) == []
+
+
+@pytest.mark.parametrize(("draft", "kind"), [
+    ("I cut delivery from 30 days to 12 days.", "number"),
+    ("I managed a salary budget of $90,000.", "number"),
+    ("I worked with 40 product teams.", "number"),
+    ("I started a project that saved 300 hours.", "number"),
+])
+def test_practical_wording_does_not_hide_results(draft, kind):
+    assert set(flagged(draft)) == {kind}
+
+
+@pytest.mark.parametrize(("draft", "kind", "words"), [
+    ("I have a master's degree in physics.", "education", "master's degree"),
+    ("I hold an MSc.", "education", "MSc"),
+    ("I completed a doctorate.", "education", "doctorate"),
+    ("I graduated from Harvard.", "education", "Harvard"),
+    ("I studied at the University of Oxford.", "education", "Oxford"),
+    ("I am AWS certified.", "certificate", "AWS certified"),
+    ("I am a certified accountant.", "certificate", "certified accountant"),
+    ("I am a Certified Kubernetes Administrator.", "certificate", "Certified Kubernetes Administrator"),
+    ("I hold an active security clearance.", "clearance", "security clearance"),
+    ("I am fluent in German.", "language", "German"),
+    ("I speak English, French and Hindi.", "language", "French"),
+    ("I am a native Spanish speaker.", "language", "Spanish"),
+    ("Dear Globex,\nFluent in German, I can help.", "language", "German"),
+])
+def test_invented_credentials_are_reported(draft, kind, words):
+    items = [item for item in check(draft, cv=CV + "Hindi") if item["type"] != "skill"]
+    assert [item["type"] for item in items] == [kind]
+    assert words in items[0]["message"]
+
+
+CREDENTIALS = """Priya. MSc Physics, University of Oxford. AWS Certified Developer. CPA.
+Languages: German, Mandarin. SC clearance."""
+
+
+@pytest.mark.parametrize("draft", [
+    "I have a master's degree in physics.", "I have a bachelor's degree.", "I graduated from Oxford.",
+    "I am AWS certified.", "I am a certified accountant.", "I hold SC clearance.",
+    "I am fluent in German and Chinese.", "I am fluent in English.",
+])
+def test_credentials_shown_in_the_cv_pass(draft):
+    assert check(draft, cv=CREDENTIALS) == []
+
+
+@pytest.mark.parametrize("draft", [
+    "I have a bachelor's degree.", "I hold a BSc.",
+    "Your role needs fluent German and security clearance.", "I am not AWS certified.",
+    "I am working towards AWS certification.", "I would love to learn German.",
+    "I am eligible for security clearance.", "I handled customs clearance.",
+    "I speak with German clients daily.", "I served as master of ceremonies.",
+    "I worked with an ISO 9001 certified supplier.", "I supported French customers.",
+    "Dear Globex,\nFluent German is listed as a plus.",
+])
+def test_other_mentions_of_credentials_are_not_reported(draft):
+    assert check(draft) == []
+
+
+def test_confirmed_skills_support_languages_and_certificates():
+    profile = {"confirmed_skills": ["German", "AWS certification"]}
+    assert check("I am fluent in German and I am AWS certified.", profile=profile) == []
+
+
+def test_a_very_long_name_is_cut():
+    started = time.monotonic()
+    items = check("I worked at " + "A" * 49_900 + ".")
+    assert time.monotonic() - started < 5
+    assert [item["type"] for item in items] == ["employer"]
+    assert len(items[0]["message"]) < 120
+
+
 def test_units_may_be_written_with_or_without_a_space():
     assert check("I cut latency from 800 ms to 250ms.", cv="Cut latency from 800ms to 250 ms") == []
 
 
 def test_a_very_long_draft_is_checked_quickly():
     started = time.monotonic()
-    for text in ("a" * 50_000, "1" * 50_000, "1 " * 25_000, "I grew 5% " * 5_000, "x@" * 25_000):
+    for text in ("a" * 50_000, "1" * 50_000, "1 " * 25_000, "I grew 5% " * 5_000, "x@" * 25_000,
+                 "I worked at " + "A." * 24_900, "security " * 5_500):
         check(text)
         check("I use Go.", cv=text)
     assert time.monotonic() - started < 60

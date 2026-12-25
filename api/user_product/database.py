@@ -50,6 +50,19 @@ async def set_workspace(session: AsyncSession, workspace_id: str) -> None:
         )
 
 
+async def _refuse_unrestricted_role(session: AsyncSession) -> None:
+    """Stop when PostgreSQL would ignore row-level security for this login.
+
+    A superuser or BYPASSRLS role reads every workspace, and nothing else shows it.
+    """
+    if session.get_bind().dialect.name != "postgresql":
+        return
+    if await session.scalar(text(
+        "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user"
+    )) is not False:
+        raise UserDatabaseUnavailable("this database login ignores workspace isolation")
+
+
 class UserDatabase:
     """Owns an async engine and transaction-local workspace context."""
 
@@ -60,6 +73,7 @@ class UserDatabase:
             resolved, pool_pre_ping=True, hide_parameters=True
         )
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+        self._role_checked = False
 
     async def dispose(self) -> None:
         await self.engine.dispose()
@@ -78,6 +92,9 @@ class UserDatabase:
                     await session.connection()
                 except (OSError, asyncpg.PostgresError, DBAPIError) as exc:
                     raise UserDatabaseUnavailable(type(exc).__name__) from exc
+                if not self._role_checked:
+                    await _refuse_unrestricted_role(session)
+                    self._role_checked = True
                 if workspace_id is not None:
                     await set_workspace(session, workspace_id)
                 yield session

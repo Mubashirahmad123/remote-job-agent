@@ -77,7 +77,10 @@ class UserSession(Base):
 
 
 class AccountToken(Base):
-    """Single-use verification or password-reset token, stored only hashed."""
+    """Verification, password-reset or stop-emails token, stored only hashed.
+
+    The first two work once; a stop link may be used again until it expires.
+    """
 
     __tablename__ = "account_tokens"
     __table_args__ = (
@@ -413,6 +416,10 @@ class WorkspaceAutomation(Base):
     answers_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     company_boards_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    match_digest_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Jobs that first matched after this are new; the second is the last send, tried or done.
+    match_digest_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    match_digest_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
 

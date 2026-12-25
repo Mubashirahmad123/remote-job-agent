@@ -21,7 +21,7 @@ from api.user_product import cv_files
 from api.user_product.apply_browser import ApplyResult, submit_application
 from api.user_product.ats import detect_platform, posting_key
 from api.user_product.database import UserDatabase
-from api.user_product.draft_check import unsupported_claims
+from api.user_product.draft_check import check_off_loop
 from api.user_product.llm import MaterialGenerator, ProviderError, workspace_provider
 from api.user_product.models import (
     ApplyAttempt,
@@ -372,6 +372,8 @@ async def set_stage(
         record.notes = notes
     if stage not in ("saved", "withdrawn") and record.applied_at is None:
         record.applied_at = utc_now()
+    # onupdate skips a save that changes no column, but any save counts as activity.
+    record.updated_at = utc_now()
     await session.flush()
     return record
 
@@ -400,9 +402,10 @@ async def _write_cover_letter(database, custody, workspace_id, work) -> tuple[st
             letter = await _generate_cover_letter(database, custody, workspace_id, work)
         except ProviderError as exc:
             return "", {409: "letter_key", 429: "letter_quota"}.get(exc.status_code, "letter_failed")
-    if unsupported_claims(
-        letter, work["cv_text"], job=work["job"], profile=work["profile"], kind="cover_letter"
-    ):
+    warnings, = await check_off_loop(
+        [(letter, work["job"], "cover_letter")], work["cv_text"], work["profile"]
+    )
+    if warnings:
         return "", "letter_unsupported"
     return letter, None
 

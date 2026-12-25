@@ -1,7 +1,9 @@
 """HTTP contracts for the isolated, versioned user authentication API."""
 
 import asyncio
+from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -326,6 +328,77 @@ def test_unreachable_database_gives_one_clear_answer(capsys):
     assert response.status_code == 503 and "not available" in response.json()["detail"]
     printed = capsys.readouterr().out
     assert "setup_user_db.py" in printed and "hidden-pw" not in printed
+
+
+@pytest.fixture
+def one_address(tmp_path):
+    """An app with an empty database; every request comes from the same address."""
+    from api.routers import user_auth
+
+    database = UserDatabase(f"sqlite+aiosqlite:///{tmp_path / 'limits.db'}")
+
+    async def setup():
+        async with database.engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+
+    asyncio.run(setup())
+    app = FastAPI()
+    app.include_router(user_auth.router)
+    sender = CapturingEmailSender()
+    app.dependency_overrides[user_auth.get_user_database] = lambda: database
+    app.dependency_overrides[user_auth.get_lifecycle_email_sender] = lambda: sender
+    with TestClient(app) as client:
+        client.sender = sender
+        yield client
+    asyncio.run(database.dispose())
+
+
+def test_one_address_cannot_try_many_accounts(one_address, monkeypatch):
+    from api.routers import user_auth
+
+    monkeypatch.setattr(user_auth._login_ip_limiter, "limit", 3)
+
+    def sign_in(number):
+        return one_address.post("/api/user/v1/auth/login", json={
+            "email": f"user{number}@example.test", "password": "long-enough-password"})
+
+    assert [sign_in(number).status_code for number in range(3)] == [401] * 3
+    blocked = sign_in(99)
+    assert blocked.status_code == 429 and int(blocked.headers["retry-after"]) >= 1
+
+
+def test_one_address_cannot_email_many_strangers(one_address, monkeypatch):
+    from api.routers import user_auth
+
+    monkeypatch.setattr(user_auth._signup_ip_limiter, "limit", 2)
+    answers = [
+        one_address.post("/api/user/v1/auth/signup", json={
+            "email": f"stranger{number}@example.test", "password": "long-enough-password"})
+        for number in range(3)
+    ]
+    assert [answer.status_code for answer in answers] == [202, 202, 429]
+    reset = one_address.post(
+        "/api/user/v1/auth/password-reset", json={"email": "stranger0@example.test"})
+    assert reset.status_code == 429, "sign-up and reset emails share one limit"
+    assert len(one_address.sender.messages) == 2 and not one_address.sender.password_resets
+
+
+def test_checking_a_password_does_not_block_other_requests(monkeypatch):
+    import threading
+
+    from api.user_product import auth
+
+    checked_in = []
+    monkeypatch.setattr(
+        auth, "password_matches", lambda *_: bool(checked_in.append(threading.get_ident())))
+
+    class NoAccount:
+        async def execute(self, _statement):
+            return SimpleNamespace(first=lambda: None)
+
+    assert asyncio.run(
+        auth.authenticate_account(NoAccount(), email="a@example.test", password="x")) is None
+    assert checked_in and checked_in[0] != threading.get_ident()
 
 
 def test_browsers_always_check_for_newer_pages_and_scripts():

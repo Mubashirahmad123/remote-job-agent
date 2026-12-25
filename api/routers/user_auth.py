@@ -11,7 +11,7 @@ from api.ratelimit import RateLimiter, client_ip
 from api.user_product.accounts import create_account_workspace
 from api.user_product.auth import (
     InvalidAccountToken, VERIFY_EMAIL, authenticate_account, find_account_workspace,
-    hash_password, issue_session, resolve_session, revoke_account_sessions,
+    hash_password, issue_session, off_loop, resolve_session, revoke_account_sessions,
     reset_password, verify_email,
 )
 from api.user_product.database import UserDatabase
@@ -31,6 +31,10 @@ from api.user_product.security import (
 router = APIRouter(prefix="/api/user/v1/auth", tags=["user-auth"])
 _login_limiter = RateLimiter(limit=8, window_seconds=600)
 _signup_limiter = RateLimiter(limit=4, window_seconds=3600)
+# One address may not try many accounts, or have us email many strangers. Higher
+# than the limits above, because an office or mobile network shares one address.
+_login_ip_limiter = RateLimiter(limit=60, window_seconds=600)
+_signup_ip_limiter = RateLimiter(limit=20, window_seconds=3600)
 
 
 def _session_ttl_hours() -> int:
@@ -41,10 +45,14 @@ def _session_ttl_hours() -> int:
     return min(max(value, 1), 24 * 31)
 
 
-def _rate_limit(limiter: RateLimiter, request: Request, email: str) -> None:
-    decision = limiter.allow(f"{client_ip(request)}:{email}")
-    if not decision.allowed:
-        raise HTTPException(status_code=429, detail="Too many attempts", headers={"Retry-After": str(decision.retry_after)})
+def _rate_limit(
+    limiter: RateLimiter, ip_limiter: RateLimiter, request: Request, email: str
+) -> None:
+    address = client_ip(request)
+    for budget, key in ((limiter, f"{address}:{email}"), (ip_limiter, address)):
+        decision = budget.allow(key)
+        if not decision.allowed:
+            raise HTTPException(status_code=429, detail="Too many attempts", headers={"Retry-After": str(decision.retry_after)})
 
 
 @router.post("/signup", status_code=status.HTTP_202_ACCEPTED)
@@ -59,14 +67,14 @@ async def signup(
     The response is deliberately identical for an already registered email to
     avoid turning this endpoint into an account-discovery oracle.
     """
-    _rate_limit(_signup_limiter, request, body.email)
+    _rate_limit(_signup_limiter, _signup_ip_limiter, request, body.email)
     workspace_id = None
     try:
         async with database.transaction() as session:
             existing = await find_account_workspace(session, email=body.email)
             if existing is None:
                 account, workspace = await create_account_workspace(
-                    session, email=body.email, password_hash=hash_password(body.password)
+                    session, email=body.email, password_hash=await off_loop(hash_password, body.password)
                 )
                 await enqueue_lifecycle_email(
                     session,
@@ -105,7 +113,7 @@ async def request_password_reset(
     email_sender: LifecycleEmailSender = Depends(get_lifecycle_email_sender),
 ) -> dict:
     """Issue reset email without revealing whether an account exists."""
-    _rate_limit(_signup_limiter, request, body.email)
+    _rate_limit(_signup_limiter, _signup_ip_limiter, request, body.email)
     workspace_id = None
     try:
         async with database.transaction() as session:
@@ -147,7 +155,7 @@ async def login(
     response: Response,
     database: UserDatabase = Depends(get_user_database),
 ) -> dict:
-    _rate_limit(_login_limiter, request, body.email)
+    _rate_limit(_login_limiter, _login_ip_limiter, request, body.email)
     async with database.transaction() as session:
         authenticated = await authenticate_account(session, email=body.email, password=body.password)
         if authenticated is None:

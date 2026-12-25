@@ -155,6 +155,8 @@ def world(request, tmp_path, monkeypatch):
         if admin is not None:
             for user in users:
                 async with database.transaction(user.space) as session:
+                    await session.execute(update(ApplyAttempt).where(
+                        ApplyAttempt.workspace_id == user.space).values(lease_expires_at=None))
                     await account_data.delete_account(
                         session, account_id=user.account, workspace_id=user.space)
             async with admin.begin() as connection:
@@ -367,3 +369,22 @@ def test_worker_settles_a_deletion_that_was_stopped(world, monkeypatch):
     monkeypatch.setenv("USER_CV_DIR", str(world.a.cv.parents[1]))
     asyncio.run(user_worker.finish_deletions(world.database))
     assert world.a.cv.exists() and not left.exists()
+
+
+@pytest.mark.parametrize(("deadlocks", "code"), [(1, 204), (2, 500)])
+def test_a_deadlock_is_retried_once(world, monkeypatch, deadlocks, code):
+    real, calls = account_data.delete_account, []
+
+    async def busy(session, **ids):
+        calls.append(1)
+        if len(calls) <= deadlocks:
+            error = Exception("deadlock detected")
+            error.sqlstate = "40P01"
+            raise DBAPIError("DELETE", {}, error)
+        await real(session, **ids)
+    monkeypatch.setattr(account_data, "delete_account", busy)
+    response = world.client(world.a).post(f"{URL}/delete", json={"password": PASSWORD})
+    monkeypatch.undo()
+    assert response.status_code == code and len(calls) == 2
+    if code == 500:
+        assert all(world.counts(world.a).values())

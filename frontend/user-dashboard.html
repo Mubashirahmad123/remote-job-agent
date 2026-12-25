@@ -320,14 +320,16 @@
             <label class="ua-field ud-form-wide"><span>Website</span><input name="website" type="url" maxlength="300"></label>
             <label class="ua-field"><span>Applications per day</span><input name="daily_limit" type="number" min="1" max="25" required></label>
             <label class="ua-field"><span>Lowest fit score to apply</span><input name="min_fit_score" type="number" min="0" max="100" required></label>
-            <label class="ua-field ud-form-wide"><span>Company career pages <small>(one link per line, up to 20)</small></span><textarea name="company_boards" rows="4" placeholder="https://jobs.lever.co/company"></textarea></label>
+            <label class="ua-field ud-form-wide"><span>Company career pages <small>(one link per line, up to 20)</small></span><textarea name="company_boards" rows="4" placeholder="https://jobs.lever.co/company" aria-describedby="companyBoardsHelp"></textarea><small id="companyBoardsHelp">Works with Greenhouse, Lever, Ashby, Workable and Teamtailor links. Auto-Apply does not send applications to Teamtailor, so apply to those jobs yourself.</small></label>
           </div>
           <fieldset class="ud-switches">
             <legend>Automation</legend>
             <label><input type="checkbox" name="daily_scrape_enabled"> Search for new jobs once a day</label>
-            <label><input type="checkbox" name="include_unknown"> Also apply when eligibility is unknown</label>
+            <label><input type="checkbox" name="match_digest_enabled"> Email me new matches, at most once a day</label>
+            <p id="digestNote" hidden>This server cannot send email yet, so no match emails will arrive.</p>
+            <label><input type="checkbox" name="include_unknown"> Also use jobs with unknown eligibility, for applying and for emails</label>
             <label><input type="checkbox" name="auto_apply_enabled"> Apply automatically to matching jobs</label>
-            <label id="authorizeRow" hidden><input type="checkbox" name="authorize_submission"> I allow this to send real applications in my name, with my active CV</label>
+            <label id="authorizeRow" hidden><input type="checkbox" name="authorize_submission"> I allow this to send real applications in my name, with my active CV, the details and answers saved here and, if I added an AI key, a cover letter written by AI</label>
           </fieldset>
           <p id="applyFormStatus" class="ud-status" role="status" aria-live="polite"></p>
           <button class="ud-primary" type="submit">Save settings</button>
@@ -357,6 +359,7 @@
           <button class="ud-primary" type="submit">Mark as applied</button>
         </form>
         <p id="trackerStatus" class="ud-status" role="status" aria-live="polite" data-kind="info">Loading your applications…</p>
+        <p id="followUpCount" class="ud-status" role="status" aria-live="polite" hidden></p>
         <div id="trackerList" class="ud-rows"></div>
       </section>
       </section>

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
@@ -46,6 +46,7 @@ def _attempt(record: ApplyAttempt, job: JobObservation) -> dict:
 
 @router.get("")
 async def overview(
+    request: Request,
     identity: SessionIdentity = Depends(require_user_identity),
     database: UserDatabase = Depends(get_user_database),
 ) -> dict:
@@ -67,6 +68,8 @@ async def overview(
             "auto_apply_enabled": settings.auto_apply_enabled,
             "daily_scrape_enabled": settings.daily_scrape_enabled,
             "include_unknown": settings.include_unknown,
+            "match_digest_enabled": settings.match_digest_enabled,
+            "email_ready": getattr(request.app.state, "user_product_email_sender", None) is not None,
             "daily_limit": settings.daily_limit,
             "min_fit_score": settings.min_fit_score,
             "applicant": applicant,
@@ -102,6 +105,14 @@ async def save_settings(
                         detail="Confirm that Auto-Apply may send applications for you.",
                     )
                 settings.consented_at = utc_now()
+        if body.match_digest_enabled and not settings.match_digest_enabled:
+            if not identity.is_email_verified:
+                raise HTTPException(
+                    status_code=409, detail="Confirm your email address before turning on new-match emails."
+                )
+            settings.match_digest_since = utc_now()
+        if body.match_digest_enabled is not None:
+            settings.match_digest_enabled = body.match_digest_enabled
         settings.auto_apply_enabled = body.auto_apply_enabled
         settings.daily_scrape_enabled = body.daily_scrape_enabled
         settings.include_unknown = body.include_unknown

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,7 +12,7 @@ from api.errors import failure
 from api.user_product.auth import SessionIdentity
 from api.user_product.database import UserDatabase
 from api.user_product.deps import get_user_database, require_user_identity
-from api.user_product.job_matching import evaluate_job
+from api.user_product.job_matching import evaluate_job, skill_gap, stored_job_payload
 from api.user_product.models import ProfileVersion, utc_now
 from api.user_product.records import WorkspaceRecordsRepository
 from api.user_product.schemas import EvaluateJobsRequest
@@ -135,6 +136,13 @@ async def run_matches(
             raise HTTPException(status_code=404, detail="Run not found")
         matches = await repository.matches(run_id)
         jobs = {job.id: job for job in await repository.jobs([m.job_id for m in matches])}
+        profiles = await session.scalars(
+            select(ProfileVersion).where(
+                ProfileVersion.workspace_id == identity.workspace_id,
+                ProfileVersion.id.in_({match.profile_version_id for match in matches}),
+            )
+        )
+        policies = {profile.id: json.loads(profile.policy_json) for profile in profiles}
         data = [
             {
                 "id": match.id,
@@ -152,4 +160,14 @@ async def run_matches(
             for match in matches
             if match.job_id in jobs
         ]
+        job_inputs = {job_id: stored_job_payload(job) for job_id, job in jobs.items()}
+
+    def add_skill_gaps() -> None:
+        for item in data:
+            item["skill_gap"] = skill_gap(
+                policies[item["profile_version_id"]], job_inputs[item["job_observation_id"]]
+            )
+
+    # Reading many long postings is CPU work; keep it off the event loop.
+    await asyncio.to_thread(add_skill_gaps)
     return {"data": data}

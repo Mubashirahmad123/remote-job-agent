@@ -276,6 +276,12 @@
       var summary = element('summary');
       var identity = element('span', 'ud-match-title', match.job_title || 'Untitled job');
       identity.appendChild(element('span', 'ud-match-company', match.company || 'Company not listed'));
+      var gap = match.skill_gap || {};
+      [['You have: ', gap.matched], ['Not in your profile: ', gap.missing]].forEach(function (line) {
+        if (line[1] && line[1].length) {
+          identity.appendChild(element('span', 'ud-match-company', line[0] + line[1].join(', ')));
+        }
+      });
       summary.appendChild(identity);
       var outcome = element('span', 'ud-badge', match.eligibility || 'unknown');
       outcome.dataset.outcome = match.eligibility || 'unknown';
@@ -390,6 +396,7 @@
     var labels = {
       source_unavailable: 'The board could not be reached.',
       invalid_source_response: 'The board returned an unexpected response.',
+      custom_domain: 'This company uses its own web address for jobs, which we cannot search.',
       response_too_large: 'The board response exceeded the size limit.',
       profile_roles_missing: 'Add target roles to your profile.',
       time_limit: 'Skipped because this run took too long.',

@@ -1,11 +1,17 @@
-"""Hiring platforms whose public forms Auto-Apply can submit, and their job feeds."""
+"""Hiring platforms whose public forms Auto-Apply can submit, and company job feeds.
+
+Teamtailor is searched only: it is not in ``_HOSTS``, so Auto-Apply refuses it.
+"""
 
 from __future__ import annotations
 
 import html
 import re
+from collections.abc import Iterator
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
+
+from lxml import etree
 
 from api.user_product.places import country_name
 from api.user_product.scraper_adapters import (
@@ -14,6 +20,7 @@ from api.user_product.scraper_adapters import (
     _clean_text,
     _job_url,
     _read_json,
+    _read_response,
     is_profile_relevant,
     title_seniority,
 )
@@ -39,10 +46,19 @@ _FEEDS = {
     "ashby": "https://api.ashbyhq.com/posting-api/job-board/{slug}",
     "workable": "https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true",
 }
+# Documented at https://support.teamtailor.com/en/articles/11171756-rss-feed-how-to-guide
+_TEAMTAILOR_FEED = "https://{slug}.teamtailor.com/jobs.rss?per_page={size}&offset={offset}"
+_TEAMTAILOR_PAGE = 100
+_TEAMTAILOR_MAX_PAGES = 10
+_TEAMTAILOR_NS = "{https://teamtailor.com/locations}"
+# The name becomes part of the host, so it is one DNS label, plus the US server's ".na".
+_TEAMTAILOR_SLUG = re.compile(
+    r"(?!(?:www|app|api|docs|ext|na|partner|support)(?:\.na)?$)"
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.na)?"
+)
 
 
-def detect_platform(url: str | None) -> str | None:
-    """Match the exact https host; a lookalike domain is never supported."""
+def _https_host(url: str | None) -> str | None:
     try:
         parsed = urlsplit(url or "")
         port = parsed.port
@@ -50,7 +66,12 @@ def detect_platform(url: str | None) -> str | None:
         return None
     if parsed.scheme != "https" or parsed.username or port not in (None, 443):
         return None
-    return _HOSTS.get((parsed.hostname or "").lower())
+    return (parsed.hostname or "").lower()
+
+
+def detect_platform(url: str | None) -> str | None:
+    """Match the exact https host; a lookalike domain is never supported."""
+    return _HOSTS.get(_https_host(url) or "")
 
 
 def posting_key(url: str) -> str:
@@ -92,9 +113,17 @@ def parse_company_board(value: str) -> str:
         platform = detect_platform(text) or ""
         parts = [part for part in urlsplit(text).path.split("/") if part]
         slug = parts[0] if parts else ""
-    if platform not in _FEEDS or not _SLUG.match(slug) or slug == "j":
+        host = _https_host(text) or ""
+        if host.endswith(".teamtailor.com"):
+            platform, slug = "teamtailor", host.removesuffix(".teamtailor.com")
+    if platform == "teamtailor":
+        slug = slug.lower()
+        valid = _TEAMTAILOR_SLUG.fullmatch(slug)
+    else:
+        valid = platform in _FEEDS and _SLUG.match(slug) and slug != "j"
+    if not valid:
         raise ValueError(
-            "Use a company careers link from Greenhouse, Lever, Ashby or Workable"
+            "Use a company careers link from Greenhouse, Lever, Ashby, Workable or Teamtailor"
         )
     return f"{platform}:{slug}"
 
@@ -142,6 +171,88 @@ def _remote_countries(place: str) -> list[str] | None:
     return [name for name in names if name] if names and all(names) else None
 
 
+def _whole_country(country: str, *details: str) -> str | None:
+    """Name the country, unless another part of the place narrows it to a city or state."""
+    name = country_name(country)
+    for detail in details:
+        rest = re.sub(r"(?i)\bremote\b", "", detail).strip(" -,()/|")
+        if rest and country_name(rest) != name:
+            return None
+    return name
+
+
+def _teamtailor_posting(item: Any, company: str) -> dict[str, Any]:
+    places, countries = [], []
+    for location in item.iter(f"{_TEAMTAILOR_NS}location"):
+        name, city, country = (
+            _clean_text(location.findtext(f"{_TEAMTAILOR_NS}{tag}"), 100)
+            for tag in ("name", "city", "country")
+        )
+        places.append(", ".join(dict.fromkeys(part for part in (name, city, country) if part)))
+        countries.append(_whole_country(country, name, city))
+    return {
+        "title": item.findtext("title"), "url": item.findtext("link"), "company": company,
+        "place": " / ".join(filter(None, places)), "description": item.findtext("description"),
+        # "none", "hybrid" and "temporary" do not say whether the job can be done remotely.
+        "remote": {"fully": True, "onsite": False}.get(item.findtext("remoteStatus")),
+        "countries": list(dict.fromkeys(countries)) if countries and all(countries) else None,
+    }
+
+
+def _teamtailor_postings(slug: str, found: list[Any]) -> Iterator[dict[str, Any]]:
+    """Read the feed page by page. A later page that fails keeps what was ``found``."""
+    if not _TEAMTAILOR_SLUG.fullmatch(slug):
+        raise ScrapeSourceError("invalid_source_response")
+    seen: set[str | None] = set()
+    for page in range(_TEAMTAILOR_MAX_PAGES):
+        try:
+            payload = _read_response(
+                _TEAMTAILOR_FEED.format(
+                    slug=slug, size=_TEAMTAILOR_PAGE, offset=page * _TEAMTAILOR_PAGE
+                ),
+                "application/rss+xml", max_bytes=_MAX_FEED_BYTES,
+            )
+            try:
+                root = etree.fromstring(payload, etree.XMLParser(
+                    resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False
+                ))
+            except (etree.XMLSyntaxError, ValueError) as exc:
+                raise ScrapeSourceError("invalid_source_response") from exc
+            channel = root.find("channel") if root.tag == "rss" else None
+            if channel is None:
+                raise ScrapeSourceError("invalid_source_response")
+        except ScrapeSourceError:
+            if found:
+                return
+            raise
+        company = channel.findtext("title") or ""
+        items = channel.findall("item")
+        rows = [_teamtailor_posting(item, company) for item in items]
+        links = {row["url"] for row in rows if row["url"]}
+        if page == 0 and links and not any(_is_posting("teamtailor", slug, link) for link in links):
+            raise ScrapeSourceError("custom_domain")
+        yield from rows
+        if len(items) < _TEAMTAILOR_PAGE or links <= seen or len(found) >= MAX_JOBS_PER_SOURCE:
+            return
+        seen |= links
+
+
+def _is_posting(platform: str, slug: str, url: str | None) -> bool:
+    if platform == "teamtailor":
+        return _https_host(url) == f"{slug}.teamtailor.com"
+    return detect_platform(url) == platform
+
+
+def _postings(platform: str, slug: str, found: list[Any]) -> Iterator[dict[str, Any]]:
+    if platform == "teamtailor":
+        yield from _teamtailor_postings(slug, found)
+        return
+    for row in _rows(platform, _read_json(
+        _FEEDS[platform].format(slug=slug), max_bytes=_MAX_FEED_BYTES
+    )):
+        yield _posting(platform, slug, row)
+
+
 def fetch_company_board(board: str, profile: dict[str, Any]) -> list[dict[str, Any]]:
     """Return this company's relevant postings, up to the per-source cap.
 
@@ -151,15 +262,12 @@ def fetch_company_board(board: str, profile: dict[str, Any]) -> list[dict[str, A
     platform, slug = board.split(":", 1)
     skills_wanted = [skill for skill in profile.get("confirmed_skills", []) if skill.strip()]
     jobs: list[dict[str, Any]] = []
-    for row in _rows(platform, _read_json(
-        _FEEDS[platform].format(slug=slug), max_bytes=_MAX_FEED_BYTES
-    )):
-        item = _posting(platform, slug, row)
+    for item in _postings(platform, slug, jobs):
         if len(jobs) >= MAX_JOBS_PER_SOURCE:
             break
         title = _clean_text(item["title"], 300)
         url = _job_url(item["url"], "https://invalid.example/")
-        if not title or detect_platform(url) != platform:
+        if not title or not _is_posting(platform, slug, url):
             continue
         raw = str(item["description"] or "")[:_MAX_DESCRIPTION_HTML]
         lowered = raw.casefold()
@@ -176,6 +284,7 @@ def fetch_company_board(board: str, profile: dict[str, Any]) -> list[dict[str, A
             if re.search(rf"(?<!\w){re.escape(skill.casefold())}(?!\w)", words)
         ]
         remote = item["remote"] if isinstance(item["remote"], bool) else None
+        countries = item["countries"] if "countries" in item else _remote_countries(place)
         is_remote = remote if remote is not None else ("remote" in place.casefold() or None)
         job = {
             "title": title,
@@ -185,7 +294,7 @@ def fetch_company_board(board: str, profile: dict[str, Any]) -> list[dict[str, A
             "description": (f"Location: {place}\n" if place else "") + description,
             "facts": {
                 "is_remote": is_remote,
-                "remote_work_countries": _remote_countries(place) if is_remote else None,
+                "remote_work_countries": countries if is_remote else None,
                 "skills": skills,
                 "industry": None,
                 "seniority": title_seniority(title),

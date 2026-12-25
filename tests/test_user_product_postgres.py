@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from api.user_product.accounts import create_account_workspace
 from api.user_product.cv_files import CV_TYPES
-from api.user_product.database import UserDatabase
+from api.user_product.database import UserDatabase, UserDatabaseUnavailable
 from api.user_product.email_outbox import enqueue_lifecycle_email
 from api.user_product.integrations import WorkspaceIntegrationRepository
 from api.user_product.models import (
@@ -109,6 +109,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
             from api.user_product.database import UserDatabase as AdminDatabase
 
             admin_database = AdminDatabase(ADMIN_URL)
+            admin_database._role_checked = True  # admin logins are refused; this one only prepares rows
             try:
                 async with admin_database.transaction() as session:
                     _account_a, workspace_a = await create_account_workspace(
@@ -765,6 +766,32 @@ def test_signup_and_worker_run_with_a_restricted_role(monkeypatch):
                     await connection.execute(text(statement), {"email": email})
                 await connection.exec_driver_sql(f"DROP OWNED BY {role}")
                 await connection.exec_driver_sql(f"DROP ROLE {role}")
+            await admin.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("attributes", ["SUPERUSER", "NOSUPERUSER BYPASSRLS"])
+def test_a_login_that_ignores_row_security_is_refused(attributes):
+    role, password = f"up_open_{uuid.uuid4().hex}", uuid.uuid4().hex
+
+    async def scenario():
+        admin = create_async_engine(ADMIN_URL)
+        database = UserDatabase(
+            make_url(ADMIN_URL).set(username=role, password=password)
+            .render_as_string(hide_password=False))
+        try:
+            async with admin.begin() as connection:
+                await connection.exec_driver_sql(
+                    f"CREATE ROLE {role} LOGIN PASSWORD '{password}' {attributes}")
+            for _ in range(2):  # refused every time, not only at the first connection
+                with pytest.raises(UserDatabaseUnavailable, match="workspace isolation"):
+                    async with database.transaction():
+                        raise AssertionError("no query may run")
+        finally:
+            await database.dispose()
+            async with admin.begin() as connection:
+                await connection.exec_driver_sql(f"DROP ROLE IF EXISTS {role}")
             await admin.dispose()
 
     asyncio.run(scenario())

@@ -18,6 +18,21 @@ application was sent**: the submit step was refused and sending was blocked.
 Not covered: saving a key through Settings and drafting from the page, a real
 submission, and a user outside sales.
 
+## 2026-12-25 — user product: data download and account deletion
+
+Windows, locked packages, SQLite and a temporary PostgreSQL 17.
+
+- `tests/test_user_product_account_api.py` and `test_user_product_postgres.py`:
+  32 passed, 3 skipped (checks that only apply to PostgreSQL).
+- Both evaluation fixes and the sign-in fix: their tests fail on the old code.
+- Python suite before the last review fixes: 1,895 passed; 2 tests that need a
+  git checkout failed in the copies used for parallel runs.
+- In the browser with a made-up account on PostgreSQL: download, wrong password,
+  deletion, then no row and no CV file left. This found a deadlock between
+  sign-in and deletion, now fixed.
+
+Not covered: deletion with keys in OCI Vault, and copies in database backups.
+
 ## 2026-12-25 — user product: CV studio, Auto-Apply, tracker
 
 Run on Windows with the locked packages. **No real application was sent.** Real

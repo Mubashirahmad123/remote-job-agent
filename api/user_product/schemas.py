@@ -238,6 +238,8 @@ class AutomationRequest(BaseModel):
     auto_apply_enabled: bool
     daily_scrape_enabled: bool
     include_unknown: bool = False
+    # Left out means unchanged, so an open tab cannot undo a "stop these emails" link.
+    match_digest_enabled: bool | None = None
     daily_limit: int = Field(default=5, ge=1, le=25)
     min_fit_score: int = Field(default=70, ge=0, le=100)
     applicant: ApplicantDetails

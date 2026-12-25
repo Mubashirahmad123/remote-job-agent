@@ -59,7 +59,7 @@
     return node;
   }
   /** Returns the response body, or throws an Error whose message can be shown. */
-  async function call(path, method, body, raw) {
+  async function call(path, method, body, raw, asFile) {
     var options = {method: method || 'GET', credentials: 'same-origin', headers: {}};
     if (method) options.headers['X-CSRF-Token'] = csrf();
     if (raw) options.body = raw;
@@ -78,6 +78,7 @@
       throw new Error('Sign in again.');
     }
     if (response.status === 204) return null;
+    if (asFile && response.ok) return response;
     var data = null;
     try { data = await response.json(); } catch (_) { /* handled below */ }
     if (response.ok) return data;
@@ -187,6 +188,20 @@
     loadApply();
   });
 
+  function downloadButton(draft, format, text) {
+    return button(text, text + ': ' + draft.title, function (event) {
+      during(event.currentTarget, byId('draftStatus'), 'Preparing your file…', async function () {
+        var response = await call('/materials/' + encodeURIComponent(draft.id) + '/download?format=' + format, undefined, undefined, undefined, true);
+        var name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '');
+        var link = make('a');
+        link.href = window.URL.createObjectURL(await response.blob());
+        link.download = name ? name[1] : 'draft.' + format;
+        link.click();
+        window.setTimeout(function () { window.URL.revokeObjectURL(link.href); }, 60000);
+        say(byId('draftStatus'), 'Your download has started. Check every fact before you send it.', 'success');
+      });
+    });
+  }
   async function loadDrafts() {
     var body = await call('/materials');
     var container = byId('draftList');
@@ -202,6 +217,10 @@
         var checks = make('ul');
         draft.warnings.forEach(function (item) { checks.appendChild(make('li', '', item.message + ' Draft: “' + item.quote + '”')); });
         content.appendChild(checks);
+      } else if (draft.warnings) {
+        var clear = make('p', 'ud-status', 'The check against your CV found nothing. It cannot prove every fact, so read the draft before you use it.');
+        clear.dataset.kind = 'info';
+        content.appendChild(clear);
       }
       content.appendChild(make('pre', '', draft.content));
       content.appendChild(button('Copy text', 'Copy ' + draft.title, async function () {
@@ -212,6 +231,8 @@
           say(byId('draftStatus'), 'Your browser blocked copying. Select the text instead.');
         }
       }));
+      content.appendChild(downloadButton(draft, 'pdf', 'Download PDF'));
+      content.appendChild(downloadButton(draft, 'docx', 'Download Word'));
       details.appendChild(content);
       container.appendChild(details);
     });
@@ -263,7 +284,8 @@
     var form = byId('applyForm').elements;
     Object.keys(data.applicant).forEach(function (name) { if (form[name]) form[name].value = data.applicant[name]; });
     ['daily_limit', 'min_fit_score'].forEach(function (name) { form[name].value = data[name]; });
-    ['daily_scrape_enabled', 'include_unknown', 'auto_apply_enabled'].forEach(function (name) { form[name].checked = data[name]; });
+    ['daily_scrape_enabled', 'include_unknown', 'auto_apply_enabled', 'match_digest_enabled'].forEach(function (name) { form[name].checked = Boolean(data[name]); });
+    byId('digestNote').hidden = data.email_ready !== false;
     form.company_boards.value = data.company_boards.join('\n');
     syncConsent();
   }
@@ -432,6 +454,8 @@
       auto_apply_enabled: form.auto_apply_enabled.checked,
       daily_scrape_enabled: form.daily_scrape_enabled.checked,
       include_unknown: form.include_unknown.checked,
+      // Sent only when changed: the user may have stopped the emails from their inbox.
+      match_digest_enabled: form.match_digest_enabled.checked === Boolean(settings.match_digest_enabled) ? undefined : form.match_digest_enabled.checked,
       daily_limit: Number(form.daily_limit.value),
       min_fit_score: Number(form.min_fit_score.value),
       applicant: applicant,
@@ -459,12 +483,26 @@
 
   // ---- Tracker
   var tracked = [];
+  var NOTES_LIMIT = 5000;
+  function renderFollowUpCount() {
+    var node = byId('followUpCount');
+    var due = tracked.filter(function (entry) { return entry.follow_up_due; }).length;
+    node.hidden = !due;
+    node.textContent = !due ? '' : due === 1 ? '1 application is due for a follow-up' : due + ' applications are due for a follow-up';
+  }
+  /** The notes with today's follow-up added as the last line. */
+  function withFollowUp(text) {
+    var now = new Date();
+    var day = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+    return (text.trim() ? text.trimEnd() + '\n' : '') + 'Followed up on ' + day;
+  }
   function trackerRow(entry) {
     var status = byId('trackerStatus');
     var path = '/tracker/' + encodeURIComponent(entry.job_id);
     var row = make('article', 'ud-row');
     var main = heading(entry);
     if (entry.applied_at) main.appendChild(make('p', '', 'Applied ' + new Date(entry.applied_at).toLocaleDateString()));
+    var reminder = main.appendChild(make('p'));
     row.appendChild(main);
     var stage = make('select');
     stage.setAttribute('aria-label', 'Stage for ' + jobName(entry));
@@ -476,28 +514,78 @@
     stage.value = entry.stage;
     var notes = make('textarea');
     notes.rows = 2;
-    notes.maxLength = 5000;
+    notes.maxLength = NOTES_LIMIT;
     notes.value = entry.notes || '';
     notes.setAttribute('aria-label', 'Notes for ' + jobName(entry));
     notes.placeholder = 'Notes';
-    async function save() {
+    function showFollowUp() {
+      // The server sends a UTC date, so it is not shifted to the local zone.
+      var day = entry.follow_up_on && new Date(entry.follow_up_on).toLocaleDateString(undefined, {timeZone: 'UTC'});
+      reminder.hidden = !day;
+      reminder.replaceChildren();
+      if (day) {
+        reminder.appendChild(make('span', entry.follow_up_due ? 'ud-badge' : '',
+          entry.follow_up_due ? 'Follow-up due since ' + day : 'Follow up on ' + day + ' if you hear nothing'));
+      }
+      followed.hidden = !entry.follow_up_due;
+    }
+    async function put(text) {
+      var saved = (await call(path, 'PUT', {stage: stage.value, notes: text})).data;
+      entry.follow_up_due = saved.follow_up_due;
+      entry.follow_up_on = saved.follow_up_on;
+      showFollowUp();
+      renderFollowUpCount();
+    }
+    // One save at a time: leaving the notes field to press a button starts a save too.
+    var saving = Promise.resolve();
+    function inTurn(action) {
+      var result = saving.then(action);
+      saving = result.catch(function () { /* the caller reports it */ });
+      return result;
+    }
+    function save() {
+      inTurn(async function () {
+        try {
+          await put(notes.value);
+          say(status, 'Saved ' + jobName(entry) + '.', 'success');
+        } catch (error) {
+          say(status, 'Not saved: ' + error.message);
+        }
+      });
+    }
+    async function followUp() {
+      notes.readOnly = true;
       try {
-        await call(path, 'PUT', {stage: stage.value, notes: notes.value});
-        say(status, 'Saved ' + jobName(entry) + '.', 'success');
-      } catch (error) {
-        say(status, 'Not saved: ' + error.message);
+        var text = withFollowUp(notes.value);
+        if (text.length > NOTES_LIMIT) {
+          throw new Error('Notes can hold ' + NOTES_LIMIT + ' characters. Shorten them, then select "I followed up" again.');
+        }
+        await put(text);
+        notes.value = text;
+        // The button is now hidden; keep keyboard users in this row unless they moved on.
+        if (document.activeElement === document.body || document.activeElement === followed) notes.focus();
+        say(status, 'Follow-up saved for ' + jobName(entry) + '.', 'success');
+      } finally {
+        notes.readOnly = false;
       }
     }
+    var followed = button('I followed up', 'I followed up on ' + jobName(entry), function (event) {
+      during(event.currentTarget, status, 'Saving…', function () { return inTurn(followUp); });
+    });
     stage.addEventListener('change', save);
     notes.addEventListener('change', save);
     var actions = make('div', 'ud-row-actions');
-    actions.append(stage, button('Remove', 'Stop tracking ' + jobName(entry), function (event) {
+    actions.append(followed, stage, button('Remove', 'Stop tracking ' + jobName(entry), function (event) {
       if (!window.confirm('Stop tracking ' + jobName(entry) + '? Its notes are deleted.')) return;
-      during(event.currentTarget, status, '', async function () { await call(path, 'DELETE'); await loadTracker(); });
+      during(event.currentTarget, status, '', function () {
+        // After any queued save, which would otherwise create the entry again.
+        return inTurn(async function () { await call(path, 'DELETE'); await loadTracker(); });
+      });
     }, 'danger'));
     var wide = make('div', 'ud-row-wide');
     wide.appendChild(notes);
     row.append(actions, wide);
+    showFollowUp();
     return row;
   }
   async function loadTracker() {
@@ -508,6 +596,7 @@
       var container = byId('trackerList');
       container.replaceChildren();
       tracked.forEach(function (entry) { container.appendChild(trackerRow(entry)); });
+      renderFollowUpCount();
       say(status, tracked.length ? '' : 'Nothing tracked yet. Applications appear here once they are sent.', 'info');
       renderJobChoices();
     } catch (error) {

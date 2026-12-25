@@ -12,7 +12,7 @@ from starlette.background import BackgroundTask
 
 from api.ratelimit import RateLimiter
 from api.user_product import account_data, cv_files
-from api.user_product.auth import SessionIdentity, password_matches
+from api.user_product.auth import SessionIdentity, off_loop, password_matches
 from api.user_product.database import UserDatabase
 from api.user_product.deps import get_user_database, require_user_identity
 from api.user_product.models import Account
@@ -65,7 +65,9 @@ async def _delete(database: UserDatabase, identity: SessionIdentity, password: s
         async with database.transaction(identity.workspace_id) as session:
             account = await session.get(Account, identity.account_id)
             # 403, not 401: the session is fine, so the page must not go to sign-in.
-            if account is None or not password_matches(account.password_hash, password):
+            if account is None or not await off_loop(
+                password_matches, account.password_hash, password
+            ):
                 raise HTTPException(status_code=403, detail="That password is not correct.")
             await account_data.delete_account(
                 session, account_id=identity.account_id, workspace_id=identity.workspace_id

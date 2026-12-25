@@ -29,7 +29,7 @@ Size: S is under a day, M a few days, L weeks, for one developer.
 | 7 | Tailored CV as PDF, attached after approval | Resume-Matcher, ai-job-apply | plain text; the uploaded CV is sent | M | after 2 and 4 |
 | 8 | CV readability and keyword report | Resume-Matcher, Jobscan | none | M | after 1 |
 | 9 | Interview rounds, contacts, calendar file | jobsync, career-ops | one stage and notes | M | later |
-| 10 | More company boards: Recruitee, SmartRecruiters, Teamtailor | JobNavigator | four boards | S each | later |
+| 10 | More company boards | JobNavigator | Teamtailor added. Recruitee needs a token from each company, and SmartRecruiters' rules forbid this use | S | done, search only |
 | 11 | Response rate by source and role | career-ops | none | S | needs real applications |
 | 12 | Browser extension | jobsync, JobNavigator, Simplify | none | L | not now |
 | 13 | Status updates from the user's mailbox | JobNavigator, ai-job-search | none | L | not now: sensitive access |
@@ -66,7 +66,21 @@ they belong on a branch from `main`.
 | 8 | Repost and old-job warning | The same job posted again for months is often not real | S |
 | 9 | Salary in one currency, with a minimum filter | Salaries are stored as free text | M |
 
-Suggested order: 1, 2, 3, 5, 4.
+Fix before any of these, checked in the code on `main`:
+
+- If every AI service fails and the CV's history could not be read,
+  `tools/resume_generator.py` writes an invented job ("Technology Company, 2022 -
+  Present") and degree into the CV, and lists the job's skills as yours.
+- The job drawer adds four made-up "Role Requirements" to every job description.
+
+Suggested order: 1, 2, 3, 5, 4. Notes from planning:
+
+- 1: Telegram rather than email. A leaked bot token exposes only the bot; an
+  email app password can expose the mailbox. Send title, company, score and link
+  only. The owner creates the bot and puts the token in `.env`.
+- 2: "not known" for older jobs must look different from "nothing missing".
+- 3: only a definite answer means closed; a timeout means unknown.
+- 5: size M, because results must outlive the job and its sheet row.
 
 ## 4. Not to copy
 
