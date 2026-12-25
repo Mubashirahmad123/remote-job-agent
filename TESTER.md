@@ -1,5 +1,23 @@
 # TESTER.md — Testing Guide
 
+## 2026-12-25 — user product: full flow on live job sites
+
+One sales test user with a sample CV, on Windows with local PostgreSQL. **No
+application was sent**: the submit step was refused and sending was blocked.
+
+- Search: 402 postings read, 144 saved, 27 confirmed matches. The same user had
+  0 confirmed matches before the fixes. No site failed.
+- Drafts with the owner's keys, used in memory: Gemini, Groq and GLM work.
+  Mistral and Ollama answered 402 because those accounts have no credit.
+- Real Greenhouse, Lever and Ashby forms were opened. Ashby and Lever stopped at
+  their questions; Greenhouse stopped because its CV upload was blocked.
+- Python suite in four parts: 1,886 passed; its 2 git-dependent failures pass in
+  the repository. User product tests were rerun on the final code: 272 passed.
+- Offline Chromium form tests: 22 passed. Dashboard e2e: 109 passed.
+
+Not covered: saving a key through Settings and drafting from the page, a real
+submission, and a user outside sales.
+
 ## 2026-12-25 — user product: CV studio, Auto-Apply, tracker
 
 Run on Windows with the locked packages. **No real application was sent.** Real

@@ -16,16 +16,20 @@ import feedparser
 import requests
 from bs4 import BeautifulSoup
 
+from api.user_product.places import stated_countries
+
 
 REMOTEOK_URL = "https://remoteok.com/api"
 REMOTIVE_URL = "https://remotive.com/api/remote-jobs"
 ARBEITNOW_URL = "https://www.arbeitnow.com/api/job-board-api"
-HIMALAYAS_URL = "https://himalayas.app/jobs/api"
+HIMALAYAS_URL = "https://himalayas.app/jobs/api/search"
 JOBICY_URL = "https://jobicy.com/api/v2/remote-jobs"
-THEMUSE_URL = "https://www.themuse.com/api/public/jobs"
-WORKINGNOMADS_URL = "https://www.workingnomads.co/api/exposed_jobs"
+WORKINGNOMADS_URL = "https://www.workingnomads.com/api/exposed_jobs/"
 WEWORKREMOTELY_RSS_URL = (
     "https://weworkremotely.com/categories/remote-programming-jobs.rss"
+)
+WEWORKREMOTELY_SALES_RSS_URL = (
+    "https://weworkremotely.com/categories/remote-sales-and-marketing-jobs.rss"
 )
 REMOTETECH_RSS_URL = (
     "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss"
@@ -48,6 +52,14 @@ _GENERIC_ROLE_TERMS = {
     "specialist",
     "staff",
 }
+# "Business Development" is a role, but each word alone matches unrelated jobs.
+_WEAK_ROLE_TERMS = {"business", "development"}
+_TITLE_SENIORITY = (
+    ("executive", r"vp|vice president|rvp|svp|evp|director|head|chief"),
+    ("lead", r"lead(?! gen)|principal|staff"),
+    ("senior", r"senior|sr"),
+    ("entry", r"intern|internship|junior|jr|trainee|graduate|entry[- ]level"),
+)
 
 
 class ScrapeSourceError(RuntimeError):
@@ -127,6 +139,14 @@ def _job_url(value: Any, base_url: str) -> str | None:
     return candidate[:2048]
 
 
+def title_seniority(title: str) -> str | None:
+    """Return the level a title states in plain words; most titles state none."""
+    for level, words in _TITLE_SENIORITY:
+        if re.search(rf"\b(?:{words})\b", title, re.IGNORECASE):
+            return level
+    return None
+
+
 def _normalize_job(
     source: str,
     item: Any,
@@ -137,6 +157,7 @@ def _normalize_job(
     url_key: str,
     tags_key: str,
     industry_key: str | None = None,
+    location_key: str | None = None,
     base_url: str,
     is_remote: bool | None = True,
 ) -> dict[str, Any] | None:
@@ -160,9 +181,12 @@ def _normalize_job(
         "description": _clean_text(item.get(description_key), 30000),
         "facts": {
             "is_remote": is_remote,
-            "remote_work_countries": None,
+            "remote_work_countries": (
+                stated_countries(item.get(location_key)) if location_key else None
+            ),
             "skills": _strings(item.get(tags_key)),
             "industry": industry or None,
+            "seniority": title_seniority(title),
         },
     }
 
@@ -183,6 +207,7 @@ def fetch_remoteok_jobs(_profile: dict[str, Any]) -> list[dict[str, Any]]:
                 description_key="description",
                 url_key="url",
                 tags_key="tags",
+                location_key="location",
                 base_url="https://remoteok.com/",
             )
         )
@@ -210,6 +235,7 @@ def fetch_remotive_jobs(profile: dict[str, Any]) -> list[dict[str, Any]]:
                 url_key="url",
                 tags_key="tags",
                 industry_key="category",
+                location_key="candidate_required_location",
                 base_url="https://remotive.com/",
             )
         )
@@ -218,14 +244,14 @@ def fetch_remotive_jobs(profile: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _role_search(profile: dict[str, Any]) -> str:
+    return " ".join(_roles(profile))
+
+
+def _roles(profile: dict[str, Any]) -> list[str]:
     roles = profile.get("target_roles", [])
     if not isinstance(roles, list):
-        return ""
-    return " ".join(
-        role.strip()[:100]
-        for role in roles[:3]
-        if isinstance(role, str) and role.strip()
-    )
+        return []
+    return [role.strip()[:100] for role in roles[:3] if isinstance(role, str) and role.strip()]
 
 
 def fetch_arbeitnow_jobs(_profile: dict[str, Any]) -> list[dict[str, Any]]:
@@ -253,41 +279,44 @@ def fetch_arbeitnow_jobs(_profile: dict[str, Any]) -> list[dict[str, Any]]:
     return jobs[:MAX_JOBS_PER_SOURCE]
 
 
-def fetch_himalayas_jobs(_profile: dict[str, Any]) -> list[dict[str, Any]]:
-    payload = _read_json(HIMALAYAS_URL, params={"limit": str(MAX_JOBS_PER_SOURCE)})
-    items = payload.get("jobs") if isinstance(payload, dict) else None
-    if not isinstance(items, list):
-        raise ScrapeSourceError("invalid_source_response")
-    jobs = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        location_restrictions = item.get("locationRestrictions") or []
-        locations = [
-            location.get("name")
-            for location in location_restrictions
-            if isinstance(location, dict) and isinstance(location.get("name"), str)
-        ]
-        job = _normalize_job(
-            "himalayas",
-            {
-                **item,
-                "company": item.get("companyName"),
-                "url": item.get("applicationLink") or item.get("url"),
-                "tags": item.get("categories"),
-                "location": locations,
-            },
-            title_key="title",
-            company_key="company",
-            description_key="description",
-            url_key="url",
-            tags_key="tags",
-            industry_key="location",
-            base_url="https://himalayas.app/",
-        )
-        if job:
-            jobs.append(job)
-    return jobs[:MAX_JOBS_PER_SOURCE]
+def fetch_himalayas_jobs(profile: dict[str, Any]) -> list[dict[str, Any]]:
+    """Search once per role; the browse feed only lists the newest jobs of any kind."""
+    roles = _roles(profile)
+    if not roles:
+        raise ScrapeSourceError("profile_roles_missing")
+    jobs: dict[str, dict[str, Any]] = {}
+    for role in roles:
+        try:
+            payload = _read_json(HIMALAYAS_URL, params={"q": role})
+            items = payload.get("jobs") if isinstance(payload, dict) else None
+            if not isinstance(items, list):
+                raise ScrapeSourceError("invalid_source_response")
+        except ScrapeSourceError:
+            if jobs:  # keep what earlier roles found
+                break
+            raise
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            job = _normalize_job(
+                "himalayas",
+                {
+                    **item,
+                    "company": item.get("companyName"),
+                    "url": item.get("applicationLink") or item.get("url"),
+                    "tags": item.get("categories"),
+                },
+                title_key="title",
+                company_key="company",
+                description_key="description",
+                url_key="url",
+                tags_key="tags",
+                location_key="locationRestrictions",
+                base_url="https://himalayas.app/",
+            )
+            if job:
+                jobs.setdefault(job["url"], job)
+    return list(jobs.values())[:MAX_JOBS_PER_SOURCE]
 
 
 def fetch_jobicy_jobs(profile: dict[str, Any]) -> list[dict[str, Any]]:
@@ -322,57 +351,8 @@ def fetch_jobicy_jobs(profile: dict[str, Any]) -> list[dict[str, Any]]:
             url_key="url",
             tags_key="tags",
             industry_key="industry",
+            location_key="jobGeo",
             base_url="https://jobicy.com/",
-        )
-        if job:
-            jobs.append(job)
-    return jobs[:MAX_JOBS_PER_SOURCE]
-
-
-def fetch_themuse_jobs(profile: dict[str, Any]) -> list[dict[str, Any]]:
-    if profile.get("profession") != "software_it":
-        raise ScrapeSourceError("profile_not_supported")
-    payload = _read_json(
-        THEMUSE_URL,
-        params={"category": "Software Engineering", "page": "1"},
-    )
-    items = payload.get("results") if isinstance(payload, dict) else None
-    if not isinstance(items, list):
-        raise ScrapeSourceError("invalid_source_response")
-    jobs = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        company = item.get("company")
-        refs = item.get("refs")
-        categories = item.get("categories") or []
-        locations = item.get("locations") or []
-        normalized = {
-            **item,
-            "company": company.get("name") if isinstance(company, dict) else None,
-            "url": refs.get("landing_page") if isinstance(refs, dict) else None,
-            "tags": [
-                category_item.get("name")
-                for category_item in categories
-                if isinstance(category_item, dict)
-            ],
-            "location": [
-                location.get("name")
-                for location in locations
-                if isinstance(location, dict)
-            ],
-        }
-        job = _normalize_job(
-            "the_muse",
-            normalized,
-            title_key="name",
-            company_key="company",
-            description_key="contents",
-            url_key="url",
-            tags_key="tags",
-            industry_key="location",
-            base_url="https://www.themuse.com/",
-            is_remote=None,
         )
         if job:
             jobs.append(job)
@@ -409,22 +389,32 @@ def fetch_workingnomads_jobs(_profile: dict[str, Any]) -> list[dict[str, Any]]:
             description_key="description",
             url_key="url",
             tags_key="tags",
-            base_url="https://www.workingnomads.co/",
+            location_key="location",
+            base_url="https://www.workingnomads.com/",
         )
         if job:
             jobs.append(job)
     return jobs[:MAX_JOBS_PER_SOURCE]
 
 
-def fetch_weworkremotely_jobs(_profile: dict[str, Any]) -> list[dict[str, Any]]:
-    return _fetch_weworkremotely_feed(WEWORKREMOTELY_RSS_URL, "weworkremotely")
+def _is_technical(profile: dict[str, Any]) -> bool:
+    return profile.get("profession") not in {"sales", "marketing"}
 
 
-def fetch_remotetech_jobs(_profile: dict[str, Any]) -> list[dict[str, Any]]:
-    return _fetch_weworkremotely_feed(REMOTETECH_RSS_URL, "remotetech")
+def fetch_weworkremotely_jobs(profile: dict[str, Any]) -> list[dict[str, Any]]:
+    url = WEWORKREMOTELY_RSS_URL if _is_technical(profile) else WEWORKREMOTELY_SALES_RSS_URL
+    return _fetch_weworkremotely_feed(url, "weworkremotely", profile)
 
 
-def _fetch_weworkremotely_feed(url: str, source: str) -> list[dict[str, Any]]:
+def fetch_remotetech_jobs(profile: dict[str, Any]) -> list[dict[str, Any]]:
+    if not _is_technical(profile):  # this feed only lists DevOps jobs
+        return []
+    return _fetch_weworkremotely_feed(REMOTETECH_RSS_URL, "remotetech", profile)
+
+
+def _fetch_weworkremotely_feed(
+    url: str, source: str, profile: dict[str, Any]
+) -> list[dict[str, Any]]:
     payload = _read_response(url, "application/rss+xml, application/xml, text/xml")
     feed = feedparser.parse(payload)
     if feed.bozo and not feed.entries:
@@ -444,16 +434,20 @@ def _fetch_weworkremotely_feed(url: str, source: str) -> list[dict[str, Any]]:
                 "description": entry.get("summary", ""),
                 "url": entry.get("link"),
                 "tags": [],
+                "region": entry.get("region"),
             },
             title_key="title",
             company_key="company",
             description_key="description",
             url_key="url",
             tags_key="tags",
+            location_key="region",
             base_url="https://weworkremotely.com/",
         )
         if job:
             jobs.append(job)
+    # The feed is longer than the cap, so matching postings go first.
+    jobs.sort(key=lambda job: not is_profile_relevant(profile, job))
     return jobs[:MAX_JOBS_PER_SOURCE]
 
 
@@ -463,7 +457,6 @@ PUBLIC_BOARD_ADAPTERS: dict[str, Callable[[dict[str, Any]], list[dict[str, Any]]
     "arbeitnow": fetch_arbeitnow_jobs,
     "himalayas": fetch_himalayas_jobs,
     "jobicy": fetch_jobicy_jobs,
-    "the_muse": fetch_themuse_jobs,
     "workingnomads": fetch_workingnomads_jobs,
     "weworkremotely": fetch_weworkremotely_jobs,
     "remotetech": fetch_remotetech_jobs,
@@ -481,7 +474,9 @@ def is_profile_relevant(profile: dict[str, Any], job: dict[str, Any]) -> bool:
         role_terms = set(re.findall(r"[a-z0-9+#.]+", role_text)) - _GENERIC_ROLE_TERMS
         if role_text and role_text in title:
             return True
-        if role_terms & title_terms:
+        if (role_terms - _WEAK_ROLE_TERMS) & title_terms:
+            return True
+        if role_terms and role_terms <= _WEAK_ROLE_TERMS and role_terms <= title_terms:
             return True
     profile_skills = {
         skill.casefold().strip()

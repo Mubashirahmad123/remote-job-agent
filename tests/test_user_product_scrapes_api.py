@@ -406,17 +406,6 @@ def test_public_api_adapters_normalize_supported_boards_and_keep_profile_private
                 }
             ]
         },
-        scraper_adapters.THEMUSE_URL: {
-            "results": [
-                {
-                    "name": "Backend Engineer",
-                    "company": {"name": "Muse Company"},
-                    "refs": {"landing_page": "/jobs/1"},
-                    "contents": "<p>Build APIs</p>",
-                    "categories": [{"name": "Software Engineering"}],
-                }
-            ]
-        },
         scraper_adapters.WORKINGNOMADS_URL: [
             {
                 "position": "Backend Engineer",
@@ -444,32 +433,20 @@ def test_public_api_adapters_normalize_supported_boards_and_keep_profile_private
     arbeitnow = scraper_adapters.fetch_arbeitnow_jobs(profile)
     himalayas = scraper_adapters.fetch_himalayas_jobs(profile)
     jobicy = scraper_adapters.fetch_jobicy_jobs(profile)
-    muse = scraper_adapters.fetch_themuse_jobs(profile)
     workingnomads = scraper_adapters.fetch_workingnomads_jobs(profile)
 
-    assert len(arbeitnow) == len(himalayas) == len(jobicy) == len(muse) == 1
+    assert len(arbeitnow) == len(himalayas) == len(jobicy) == 1
     assert len(workingnomads) == 1
     assert arbeitnow[0]["facts"]["is_remote"] is True
     assert himalayas[0]["url"] == "https://himalayas.app/jobs/1"
     assert jobicy[0]["company"] == "Jobicy Company"
-    assert muse[0]["facts"]["is_remote"] is None
     assert workingnomads[0]["title"] == "Backend Engineer"
     assert dict(calls)[scraper_adapters.JOBICY_URL] == {
         "count": str(scraper_adapters.MAX_JOBS_PER_SOURCE),
         "tag": "Backend Engineer API Developer",
     }
-    assert dict(calls)[scraper_adapters.THEMUSE_URL] == {
-        "category": "Software Engineering",
-        "page": "1",
-    }
     assert "Private Country" not in str(calls)
     assert "Python" not in str(calls)
-    try:
-        scraper_adapters.fetch_themuse_jobs({**profile, "profession": "marketing"})
-    except scraper_adapters.ScrapeSourceError as exc:
-        assert exc.code == "profile_not_supported"
-    else:
-        raise AssertionError("The Muse must not search an unverified profession")
 
 
 def test_public_rss_adapters_parse_entries_with_bounded_fetch(monkeypatch):

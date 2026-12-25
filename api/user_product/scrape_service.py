@@ -331,6 +331,7 @@ async def execute_user_scrape(
                             {
                                 "title": job.title,
                                 "company": job.company,
+                                "description": job.description,
                                 "facts": json.loads(job.facts_json),
                             },
                         )

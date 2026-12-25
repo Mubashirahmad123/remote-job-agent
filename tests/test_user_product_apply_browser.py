@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(
 
 URL = "https://job-boards.greenhouse.io/acme/jobs/1"
 APPLICANT = {
-    "first_name": "Asha", "last_name": "Rao", "full_name": "Asha Rao",
+    "first_name": "Asha", "last_name": "Rao",
     "email": "asha@example.test", "phone": "+91 98765 43210", "linkedin": "", "github": "",
     "website": "", "location": "Pune", "country": "India",
 }
@@ -89,6 +89,20 @@ VISA = (
     "<label for=v>Will you require sponsorship?*</label>"
     "<select id=v required><option value=''></option><option>Yes</option><option>No</option></select>"
 )
+
+
+@pytest.mark.parametrize("label", ["Full name", "Legal Name"])
+def test_full_name_is_built_from_the_saved_first_and_last_name(run, label):
+    result, log = run(f"<label for=n>{label} &#10033;</label><input id=n required>")
+    assert result.status == "submitted" and '"n":"Asha Rao"' in log["sent"][0]
+
+
+def test_failed_cv_upload_is_reported_as_the_cv_not_as_a_browser_error(run):
+    # Greenhouse redraws the upload box when its file storage refuses the CV.
+    result, log = run("<script>document.getElementById('resume').onchange = "
+                      "e => e.target.replaceWith('Upload failed')</script>")
+    assert (result.status, result.reason) == ("needs_user", "cv_not_accepted")
+    assert log["clicks"] == 0
 
 
 def test_unknown_required_question_is_asked_not_guessed(run):

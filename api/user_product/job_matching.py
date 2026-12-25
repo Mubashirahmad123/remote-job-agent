@@ -22,6 +22,11 @@ def _items(*values: Any) -> set[str]:
     return result
 
 
+def _named_in(text: str, skills: set[str]) -> set[str]:
+    """Return the skills written in the text as whole words."""
+    return {skill for skill in skills if re.search(rf"(?<!\w){re.escape(skill)}(?!\w)", text)}
+
+
 def evaluate_job(policy: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
     """Return separate hard eligibility and soft preference evidence."""
     eligibility_requirements = policy.get("eligibility_requirements", {})
@@ -47,20 +52,19 @@ def evaluate_job(policy: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
     roles = [_fold(role) for role in policy.get("target_roles", []) if _fold(role)]
     profile_skills = _items(policy.get("confirmed_skills", []))
     job_skills = _items(facts.get("skills", []))
+    posting_text = f"{title} {_fold(job.get('description') or '')}"
     score = 0.0
     fit_reasons: list[str] = []
 
     matched_roles = [role for role in roles if role in title]
     if matched_roles:
-        score += 40
+        score += 50
         fit_reasons.append("The posting title includes a user-selected target role.")
     elif roles and title:
         title_terms = set(re.findall(r"[a-z0-9+#.]+", title))
-        target_terms = set().union(
-            *(set(re.findall(r"[a-z0-9+#.]+", role)) for role in roles)
-        )
-        overlap = title_terms & target_terms
-        partial = round(20 * len(overlap) / max(len(target_terms), 1))
+        role_terms = [set(re.findall(r"[a-z0-9+#.]+", role)) for role in roles]
+        overlap = max((len(title_terms & terms) / max(len(terms), 1) for terms in role_terms))
+        partial = round(30 * overlap)
         score += partial
         fit_reasons.append(
             "The posting title has partial target-role wording overlap."
@@ -70,9 +74,10 @@ def evaluate_job(policy: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
     else:
         fit_reasons.append("Role fit is unknown because role evidence is incomplete.")
 
-    if profile_skills and job_skills:
-        overlap = profile_skills & job_skills
-        score += 40 * len(overlap) / len(profile_skills)
+    if profile_skills and (job_skills or job.get("description")):
+        overlap = (profile_skills & job_skills) | _named_in(posting_text, profile_skills)
+        # No posting names every skill a person has; five is a full match.
+        score += 50 * min(1, len(overlap) / min(5, len(profile_skills)))
         if overlap:
             fit_reasons.append(
                 "Confirmed user skills overlap with posting evidence: "

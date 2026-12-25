@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from api.user_product.places import WORLDWIDE, country_name
+
 Eligibility = Literal["pass", "fail", "unknown"]
 
 
@@ -31,7 +33,11 @@ class EligibilityDecision:
 
 
 def _countries(policy: dict, name: str) -> set[str]:
-    return {str(item).strip().casefold() for item in policy.get(name, []) if str(item).strip()}
+    return {_fold(str(item)) for item in policy.get(name, []) if str(item).strip()}
+
+
+def _fold(name: str) -> str:
+    return (country_name(name) or name.strip()).casefold()
 
 
 def _decision(outcomes: list[Eligibility], reasons: list[str]) -> EligibilityDecision:
@@ -61,13 +67,22 @@ def evaluate_eligibility(policy: dict, facts: JobEligibilityFacts) -> Eligibilit
         outcomes.append("unknown")
         reasons.append("The job's remote or on-site arrangement is not established.")
     elif facts.is_remote:
-        allowed = {country.casefold() for country in facts.remote_work_countries or ()}
+        allowed = {_fold(country) for country in facts.remote_work_countries or ()}
+        unclear = sorted(c for c in facts.remote_work_countries or () if country_name(c) is None)
         if not facts.remote_work_countries:
             outcomes.append("unknown")
             reasons.append("The job is remote, but its allowed work countries are not established.")
         elif remote_from & allowed:
             outcomes.append("pass")
             reasons.append("The job explicitly permits a country selected for remote work.")
+        elif unclear:
+            outcomes.append("unknown")
+            reasons.append(
+                "Check that the job's location includes your country: " + ", ".join(unclear)[:200] + "."
+            )
+        elif WORLDWIDE.casefold() in allowed:
+            outcomes.append("pass")
+            reasons.append("The job says it can be done from anywhere in the world.")
         else:
             outcomes.append("fail")
             reasons.append("The job's remote-work countries do not include a selected country.")
@@ -75,7 +90,7 @@ def evaluate_eligibility(policy: dict, facts: JobEligibilityFacts) -> Eligibilit
         outcomes.append("unknown")
         reasons.append("The job's work country is not established.")
     else:
-        country = facts.work_country.casefold()
+        country = _fold(facts.work_country)
         if country in rights:
             outcomes.append("pass")
             reasons.append("The user declared authorization in the job's work country.")

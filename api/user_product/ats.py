@@ -7,6 +7,7 @@ import re
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from api.user_product.places import country_name
 from api.user_product.scraper_adapters import (
     MAX_JOBS_PER_SOURCE,
     ScrapeSourceError,
@@ -14,6 +15,7 @@ from api.user_product.scraper_adapters import (
     _job_url,
     _read_json,
     is_profile_relevant,
+    title_seniority,
 )
 
 _HOSTS = {
@@ -130,6 +132,16 @@ def _posting(platform: str, slug: str, row: dict[str, Any]) -> dict[str, Any]:
             "remote": row.get("telecommuting")}
 
 
+def _remote_countries(place: str) -> list[str] | None:
+    """Read countries from a remote job's place, only when it names nothing else."""
+    parts = [
+        part for part in re.split(r"[,;/|()]|\s-\s", re.sub(r"(?i)\bremote\b", "", place))
+        if part.strip(" -")
+    ]
+    names = [country_name(part.strip(" -")) for part in parts]
+    return [name for name in names if name] if names and all(names) else None
+
+
 def fetch_company_board(board: str, profile: dict[str, Any]) -> list[dict[str, Any]]:
     """Return this company's relevant postings, up to the per-source cap.
 
@@ -164,6 +176,7 @@ def fetch_company_board(board: str, profile: dict[str, Any]) -> list[dict[str, A
             if re.search(rf"(?<!\w){re.escape(skill.casefold())}(?!\w)", words)
         ]
         remote = item["remote"] if isinstance(item["remote"], bool) else None
+        is_remote = remote if remote is not None else ("remote" in place.casefold() or None)
         job = {
             "title": title,
             "company": _clean_text(item["company"], 200) or slug,
@@ -171,11 +184,11 @@ def fetch_company_board(board: str, profile: dict[str, Any]) -> list[dict[str, A
             "source": platform,
             "description": (f"Location: {place}\n" if place else "") + description,
             "facts": {
-                # The place is free text, so it stays evidence rather than a fact.
-                "is_remote": remote if remote is not None else ("remote" in place.casefold() or None),
-                "remote_work_countries": None,
+                "is_remote": is_remote,
+                "remote_work_countries": _remote_countries(place) if is_remote else None,
                 "skills": skills,
                 "industry": None,
+                "seniority": title_seniority(title),
             },
         }
         if is_profile_relevant(profile, job):

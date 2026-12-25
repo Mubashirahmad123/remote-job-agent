@@ -400,7 +400,7 @@ def test_board_feed_keeps_only_confirmed_skills_named_in_the_posting(monkeypatch
     jobs = ats.fetch_company_board("lever:acme", {"confirmed_skills": ["Python", "Rust"]})
     assert [job["title"] for job in jobs] == ["Engineer"]
     assert jobs[0]["facts"]["skills"] == ["Python"] and jobs[0]["facts"]["is_remote"] is True
-    assert jobs[0]["facts"]["remote_work_countries"] is None
+    assert jobs[0]["facts"]["remote_work_countries"] == ["India"]
 
 
 # ---- email ----------------------------------------------------------------

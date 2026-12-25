@@ -384,16 +384,15 @@ deliberately not yet a deployable public product:
   mobile navigation drawer, and matching section names. Command Deck summarizes
   only workspace profile/job/evaluation data; Curated Jobs provides manual
   posting and evidence-backed evaluation. Scrape Monitor starts a manual run
-  against RemoteOK, Remotive, Arbeitnow, Himalayas, Jobicy, The Muse,
-  Working Nomads, and We Work Remotely's programming and DevOps RSS feeds
+  against RemoteOK, Remotive, Arbeitnow, Himalayas, Jobicy,
+  Working Nomads, and We Work Remotely's RSS feeds for the user's profession
   through independent adapters; it saves matching postings, structured
   terminal events, and per-source run results to the authenticated workspace
   and evaluates newly saved jobs against the exact saved profile version. It
   does not use the personal scraper or send profile eligibility,
   preferences, or skills to providers. Remotive and Jobicy receive at most
-  three saved target-role strings as public search terms; The Muse receives
-  only the verified software/IT category and reports unsupported professions
-  as a source failure. Credentialed Adzuna, the personal scraper's HTML/browser
+  three saved target-role strings as public search terms, and Himalayas one
+  search per role. Credentialed Adzuna, the personal scraper's HTML/browser
   boards, and its optional JobSpy/Crawl4AI passes are not yet included; board
   parity is being built in stages. The run currently executes
   as an in-process FastAPI background task; a process restart can interrupt it,

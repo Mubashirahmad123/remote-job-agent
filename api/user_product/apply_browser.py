@@ -129,6 +129,9 @@ def _detail(label: str, applicant: dict[str, str]) -> str:
     text = re.sub(r"[*\u2731]", "", label).strip()
     for pattern, key in _DETAILS:
         if pattern.search(text):
+            if key == "full_name":
+                parts = (applicant.get("first_name"), applicant.get("last_name"))
+                return " ".join(part.strip() for part in parts if part and part.strip())
             return (applicant.get(key) or "").strip()
     return ""
 
@@ -188,8 +191,9 @@ def _fill_form(page, *, applicant, answers, cv_path: Path, cover_letter: str) ->
         raise _Stop(ApplyResult("needs_user", "cv_field_not_found"))
     locate(resume[0]).set_input_files(str(cv_path))
     page.wait_for_timeout(2500)
-    if cv_path.name not in page.content() and not locate(resume[0]).evaluate(
-        "e => !!(e.files && e.files.length)"
+    upload = locate(resume[0])
+    if cv_path.name not in page.content() and not (
+        upload.count() and upload.evaluate("e => !!(e.files && e.files.length)")
     ):
         raise _Stop(ApplyResult("needs_user", "cv_not_accepted"))
 

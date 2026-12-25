@@ -1,5 +1,24 @@
 # CHANGELOG.md
 
+## 2026-12-25 — user product: job search and matching on real data
+
+- Read the countries each board states, so a job can be a confirmed match.
+  Before, every job was "unknown". Regions such as "Europe" still need review.
+- Fit score: skills written in the description count, and five matched skills
+  are a full match. A clear match can now reach the Auto-Apply minimum of 70.
+  Titles such as "Senior" or "VP" lower the score for a junior user.
+- We Work Remotely uses its sales and marketing feed for those professions.
+  Himalayas searches by role. Working Nomads uses its new address. The Muse is
+  removed because its public feed now returns 404.
+- "Business Development" no longer matches every "Development" job.
+- Auto-Apply fills "Full name" from the saved first and last name, and reports a
+  refused CV upload as such.
+- Cover letters with a blank such as "[Company Address]" are refused, and an AI
+  account without credit is reported as such.
+- Sign-in opens the dashboard once a profile is saved, and browsers always check
+  for updated pages and scripts.
+- Jobs saved before this change keep their old location evidence.
+
 ## 2026-12-24 — user product: CV studio, Auto-Apply, tracker
 
 - Add the three missing dashboard sections and `python user_worker.py`, which
