@@ -196,7 +196,7 @@ test('a missing letter is explained, and warnings come before approval', async (
 
 test('an unchecked letter and a failed one are explained', async () => {
   const unchecked = await openReview({ letter: { state: 'ready', warnings: null } });
-  assert.match(unchecked.$('reviewList').textContent, /not checked against a CV/);
+  assert.match(unchecked.$('reviewList').textContent, /not checked against your CV/);
   assert.doesNotMatch(unchecked.$('reviewList').textContent, /found nothing/);
   unchecked.close();
   const failed = await openReview({ cover_letter: '', letter_code: 'letter_quota', letter: { state: 'failed', warnings: [] } });
@@ -497,7 +497,7 @@ test('a draft shows what to check, and stays readable', async () => {
   assert.equal(flagged.querySelector('pre').textContent, 'Text d1');
   assert.doesNotMatch(clean.textContent, /Check these|not checked/);
   assert.match(clean.textContent, /found nothing.*cannot prove every fact.*read the draft/i);
-  assert.match(unchecked.textContent, /not checked/);
+  assert.match(unchecked.textContent, /not checked.*active CV.*takes too long/);
   page.close();
 });
 

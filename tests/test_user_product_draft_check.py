@@ -1,9 +1,11 @@
 """Drafts may only state facts about the candidate that the CV supports."""
 
+import asyncio
 import time
 
 import pytest
 
+from api.user_product import draft_check
 from api.user_product.draft_check import unsupported_claims
 
 CV = """Asha Rao
@@ -252,6 +254,29 @@ def test_a_very_long_draft_is_checked_quickly():
     assert time.monotonic() - started < 60
 
 
+def test_one_request_cannot_hold_the_pool_for_long(monkeypatch):
+    """One user's drafts must not keep everyone else's waiting."""
+    clock = iter(range(0, 1000, 2))  # each look at the clock is two seconds later
+    monkeypatch.setattr(draft_check, "monotonic", lambda: next(clock))
+    draft = ("I use Rust.", {}, "cover_letter")
+    found = draft_check._check_all([None, draft] + [draft] * 98, "I use Go.", {})
+    checked = [item for item in found if item is not None]
+    assert found[0] is None and found[1] and len(found) == 100
+    assert 1 <= len(checked) < 5 and found[-1] is None
+
+    long = ("I use Rust. " * 3000, {}, "cover_letter")
+    assert draft_check._check_all([long, draft], "I use Go.", {})[0] is None
+
+
+def test_a_cv_that_breaks_the_check_leaves_drafts_unchecked(monkeypatch, capsys):
+    def broken(text):
+        raise ValueError(text)
+
+    monkeypatch.setattr(draft_check, "Facts", broken)
+    assert draft_check._check_all([("I use Go.", {}, "cover_letter"), None], "PRIVATE CV", {}) == [None, None]
+    assert "PRIVATE" not in capsys.readouterr().out
+
+
 def test_the_confirmed_profile_supports_skills_and_experience():
     profile = {"confirmed_skills": ["kubernetes"], "experience_years": 8}
     assert flagged("I have 8 years with Kubernetes.") == ["experience", "skill"]
@@ -273,3 +298,94 @@ def test_repeats_are_reported_once_and_quotes_stay_short():
 
 def test_missing_job_details_do_not_break_the_check():
     assert flagged("I use Terraform.", job={"title": None, "company": None, "description": None}) == ["skill"]
+
+
+# ---- second review, 2026-12-25 --------------------------------------------
+
+@pytest.mark.parametrize(("draft", "words"), [
+    ("I am AWS And Azure Certified.", ['"AWS And Azure Certified" is not in your CV.']),
+    ("I hold AWS With Kubernetes Certification.", ['"AWS With Kubernetes Certification" is not in your CV.']),
+    ("AcmeZed2019-2023Labs, Engineer", []),
+])
+def test_odd_wording_does_not_crash_the_check(draft, words):
+    assert [item["message"] for item in check(draft) if item["type"] == "certificate"] == words
+
+
+def test_one_failing_draft_leaves_the_others_checked(monkeypatch, capsys):
+    real = draft_check.unsupported_claims
+
+    def fail_once(draft, *args, **kwargs):
+        if draft == "secret":
+            raise ValueError("secret")
+        return real(draft, *args, **kwargs)
+
+    monkeypatch.setattr(draft_check, "unsupported_claims", fail_once)
+    result = draft_check._check_all([("secret", {}, ""), ("I use Python.", {}, "")], CV, {})
+    assert result == [None, []]
+    output = "".join(capsys.readouterr())
+    assert "ValueError" in output and "secret" not in output
+
+
+@pytest.mark.parametrize("line", ["I hold an MSc. ", "I never worked at IBMX. "])
+def test_a_long_cv_does_not_make_a_check_slow(line):
+    started = time.monotonic()
+    draft_check._check_all([(line * (3_000 // len(line)), {}, "")], "worked on many things " * 9_000, {})
+    assert time.monotonic() - started < draft_check._MAX_SECONDS + 3
+
+
+def test_a_check_that_runs_out_of_time_reports_nothing_partial(monkeypatch):
+    clock = iter([0, 0, 1, 99])
+    monkeypatch.setattr(draft_check, "monotonic", lambda: next(clock, 99))
+    draft = "I use Terraform. " + "I use Kubernetes. " * 5
+    assert draft_check._check_all([(draft, {}, "")], CV, {}) == [None]
+
+
+def test_a_workspace_runs_one_check_at_a_time(monkeypatch):
+    running, most = [], []
+
+    def slow(drafts, cv_text, profile):
+        running.append(cv_text)
+        most.append(sorted(running))
+        time.sleep(0.1)
+        running.remove(cv_text)
+        return [[]]
+
+    monkeypatch.setattr(draft_check, "_check_all", slow)
+
+    async def many():
+        await asyncio.gather(*(
+            draft_check.check_off_loop(space, [("x", {}, "")], space, {}) for space in ("a", "a", "a", "b")))
+
+    asyncio.run(many())
+    assert ["a", "b"] in most and ["a", "a"] not in most
+
+
+@pytest.mark.parametrize(("draft", "cv"), [
+    ("I have a master's degree.", "Used MS Office. Cut latency to 800 ms. Boston, MA. Scrum Master."),
+    ("I have a bachelor's degree.", "I want to be a leader with a high degree of care."),
+    ("I am AWS certified.", "Used AWS daily.\nDriving licence"),
+    ("I am AWS certified.", "Certifications\nScrum Master\nSkills\nAWS"),
+    ("I hold a security clearance.", "Cleared a backlog. Customs clearance."),
+])
+def test_unrelated_cv_words_prove_nothing(draft, cv):
+    assert len(check(draft, cv=cv)) == 1
+
+
+@pytest.mark.parametrize(("draft", "cv"), [
+    ("I have a master's degree.", "MS in Physics"), ("I have a master's degree.", "M.S., Ohio"),
+    ("I have a bachelor's degree.", "B.E. Mechanical"), ("I am AWS certified.", "CERTIFICATIONS\nAWS Developer"),
+    ("I am a Certified Kubernetes Administrator.", "Kubernetes. CKA 2022"),
+    ("I am SC cleared and hold SC clearance.", "SC cleared"), ("I built LLM tools.", "Built tools"),
+])
+def test_usual_cv_wording_proves_a_credential(draft, cv):
+    assert check(draft, cv=cv) == []
+
+
+@pytest.mark.parametrize("draft", [
+    "I have 24 months of sales experience and am available now.",
+    "I improved availability and cut downtime by 30 hours.",
+    "I am based in Pune and cut build time by 40 minutes.",
+    "I am available and saved 30 hours a week.",
+])
+def test_practical_wording_elsewhere_does_not_hide_a_claim(draft):
+    assert len(check(draft, cv="Sales.")) == 1

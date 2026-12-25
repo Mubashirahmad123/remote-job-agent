@@ -479,6 +479,18 @@ def test_without_a_cv_the_letter_counts_as_not_checked(world):
     assert shown["cv"] is None and shown["letter"] == {"state": "ready", "warnings": None}
 
 
+def test_a_letter_that_cannot_be_checked_says_so_and_the_user_may_still_approve_it(world, monkeypatch):
+    attempt = _await_review(world)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the check failed")
+    monkeypatch.setattr(draft_check, "unsupported_claims", broken)
+    shown = _review(world, attempt).json()["data"]
+    assert shown["cover_letter"] == "Dear Acme" and shown["letter"]["warnings"] is None
+    assert _approve(world, attempt).status_code == 202
+    assert world.work()[1][0]["cover_letter"] == "Dear Acme"
+
+
 @pytest.mark.parametrize(("status_code", "code"), [
     (409, "letter_key"), (429, "letter_quota"), (502, "letter_failed")])
 def test_the_review_keeps_why_a_letter_failed_and_still_leaves_when_stale(world, writer, status_code, code):

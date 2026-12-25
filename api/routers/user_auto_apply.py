@@ -271,7 +271,7 @@ async def review_attempt(
         }
         draft = (letter, draft_job(job), "cover_letter") if letter and cv_text else None
     # After the transaction: the check is slow and needs no database.
-    warnings, = await check_off_loop([draft], cv_text or "", profile)
+    warnings, = await check_off_loop(identity.workspace_id, [draft], cv_text or "", profile)
     # Null means a letter that was not checked, which is not the same as no warnings.
     data["letter"] = {"state": state, "warnings": warnings if letter else []}
     return {"data": data}

@@ -587,9 +587,9 @@ async def _write_cover_letter(database, custody, workspace_id, work) -> tuple[st
         except ProviderError as exc:
             return "", {409: "letter_key", 429: "letter_quota"}.get(exc.status_code, "letter_failed")
     warnings, = await check_off_loop(
-        [(letter, work["job"], "cover_letter")], work["cv_text"], work["profile"]
+        workspace_id, [(letter, work["job"], "cover_letter")], work["cv_text"], work["profile"]
     )
-    if warnings:
+    if warnings is None or warnings:  # one that could not be checked is not sent either
         return "", "letter_unsupported"
     return letter, None
 

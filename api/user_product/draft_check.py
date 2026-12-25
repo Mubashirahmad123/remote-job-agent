@@ -16,13 +16,22 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import cached_property
 from math import isclose
+from time import monotonic
 from typing import Any, NamedTuple
+from weakref import WeakValueDictionary
 
 _QUOTE_CHARS = 160
 _MAX_ITEMS = 20
 _MAX_NAME = 80
+# So one user's drafts cannot keep everyone else's waiting. A normal letter has 3,000.
+_MAX_CHARS = 20_000
+_MAX_SOURCE_CHARS = 50_000  # of the CV, and of the posting
+_MAX_SENTENCE = 1_000
+_MAX_SECONDS = 5
 # Checking is slow CPU work. Two at a time leave room for everyone's other requests.
 _workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="user-draft-check")
+# One check at a time for each workspace; an entry goes when nobody waits for it.
+_turns: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 # One character to one character, so positions stay valid.
 _PLAIN = str.maketrans({
     "\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u00a0": " ", "\u202f": " ",
@@ -148,14 +157,20 @@ _NOT_A_COUNT = re.compile(
 _LABEL = re.compile(
     r"\b(?:ISO|SOC|level|version|section|phase|tier|grade|stage|question|step|page|part|windows|web|class|fortune)[\s-]?$", re.I)
 # Practical details a CV does not hold: when someone can start, pay and distance.
+# The wording has to touch the number, or it would hide a claim beside it.
 _START = re.compile(
-    r"\bnotice\b|\bavailab(?:le|ility)\b|\b(?:can|could|able to|ready to|happy to|will) (?:start|begin|join|relocate|move)\b",
-    re.I)
-_TIME_SPAN = re.compile(r"[\d\s-]*(?:hours?|days?|weeks?|months?)\b", re.I)
-_PAY = re.compile(r"\b(?:salary|compensation|pay|package|CTC)\b", re.I)
+    r"(?:\bnotice(?: period)?(?::| is| of)|\bavail(?:able|ability)(?: to (?:start|join))?(?: is)?(?: within| with| in| for| from)?"
+    r"|\b(?:can|could|able to|ready to|happy to|will) (?:start|begin|join|relocate|move)(?: work)?(?: within| in))"
+    r"(?: about| just| only| up to)?\s$", re.I)
+_TIME_SPAN = re.compile(r"[\d\s-]*(?:hours?|days?|weeks?|months?)\b(?P<notice>'?s?'?\s(?:of\s)?notice\b)?", re.I)
+_RESULT = re.compile(
+    r"\b(?:cut|sav|reduc|improv|increas|decreas|lower|grew|short)\w*\s(?:[\w-]+\s){0,3}?(?:(?:by|from|to)\s)?$", re.I)
+_EXPERIENCE_AFTER = re.compile(r"\s(?:[\w-]+\s){0,4}?experience\b", re.I)
+_PAY = re.compile(
+    r"\b(?:salary|compensation|pay|package|CTC)(?: expectations?| range)?(?::| is| are| of| around| from)?\s$", re.I)
 _PAY_HOPED = re.compile(r"\b(?:expect\w*|looking for|seek\w*|desired|require\w*|asking)\b", re.I)
-_PLACE = re.compile(r"\b(?:live|living|based|located|commute)\b", re.I)
-_DISTANCE = re.compile(r"[\d.\s-]*(?:km|kilomet(?:er|re)s?|mi|miles?|min|mins|minutes?|hours?)\b", re.I)
+_PLACE = re.compile(r"\b(?:live|living|based|located|commute(?: is| of)?)(?: about| only| just| within| under)?\s$", re.I)
+_DISTANCE = re.compile(r"[\d.\s-]*(?:km|kilomet(?:er|re)s?|mi|miles?|min|mins|minutes?|hours?)\b(?P<away>\s(?:away\b|from (?:your|the) office\b))?", re.I)
 _SMALL_GROUPS = re.compile(r"\s(?:[\w-]+\s){0,2}?(?:teams|departments|stakeholders)\b", re.I)
 _ALL_IN = re.compile(r"\b(?:give|giving|gave|am|be)\s$|'m\s$", re.I)
 _ALL_IN_AFTER = re.compile(r"\s(?:remote|committed|dedicated|honest|sure|confident|every|effort)", re.I)
@@ -216,7 +231,7 @@ class Facts:
 
     def __init__(self, text: str, today: int | None = None) -> None:
         today = today or date.today().year
-        self.text = text = text.translate(_PLAIN)
+        self.text = text = text[:_MAX_SOURCE_CHARS].translate(_PLAIN)
         self.years = {int(year) for year in re.findall(rf"(?<!\d){_YEAR}(?!\d)", text)}
         self.months = {_month_year(match) for match in _MONTH_YEAR.finditer(text)}
         spans = []
@@ -375,6 +390,28 @@ _GENERIC = set("the a an and of new state national first global united american 
                "college school institute company group home work senior junior mid staff principal".split())
 
 
+class _Known:
+    """Text that shows what is true. Each question is answered once, as the text can be long."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self._answers: dict[Any, bool] = {}
+
+    def shows(self, pattern: re.Pattern[str]) -> bool:
+        if pattern not in self._answers:
+            self._answers[pattern] = bool(pattern.search(self.text))
+        return self._answers[pattern]
+
+    def names(self, employer: str) -> bool:
+        if employer not in self._answers:
+            self._answers[employer] = _known_employer(employer, self.text)
+        return self._answers[employer]
+
+    @cached_property
+    def certificates(self) -> list[str]:
+        return _certificate_lines(self.text)
+
+
 def _known_employer(name: str, known: str) -> bool:
     """Whether ``known`` names this company, perhaps shortened or by its initials."""
     words = re.findall(r"\w+", name.casefold())
@@ -388,7 +425,7 @@ def _known_employer(name: str, known: str) -> bool:
     return len(words) > 1 and bool(re.search(rf"\b{''.join(word[0] for word in words).upper()}\b", known))
 
 
-def _employers(text: str, heading: bool, known: str) -> list[tuple[int, int, str]]:
+def _employers(text: str, heading: bool, known: _Known) -> list[tuple[int, int, str]]:
     """Return employers named in one sentence, or in a dated CV heading, that are unknown."""
     found = []
     for match in _EMPLOYER.finditer(text):
@@ -399,35 +436,41 @@ def _employers(text: str, heading: bool, known: str) -> list[tuple[int, int, str
         for name in match[group].split(" and "):
             end = start + len(name)
             name = name[:_MAX_NAME].rstrip(".&- ")
-            if not _known_employer(name, known):
+            if not known.names(name):
                 found.append((start, end, name))
             start = end + 5
     if not heading or not _RANGE.search(text) or _COMPANY in text or not (
         re.search(rf"\b{_ROLE}\b", text, re.I) or _LEGAL.search(text)
     ):
         return found
-    names = [
-        part.strip()[:_MAX_NAME] for part in re.split(r"\s-\s|[,|()\u00b7\u2022]", _RANGE.sub("", text))
-        if re.fullmatch(_NAME, part.strip()) and not _NOT_A_NAME.search(part)
-    ]
+    names = []
+    for part in re.finditer(r"(?:(?!\s-\s)[^,|()\u00b7\u2022])+", _RANGE.sub(_blank, text)):
+        name = part.group().strip(" -")
+        if re.fullmatch(_NAME, name) and not _NOT_A_NAME.search(name):
+            names.append((part.start() + part.group().index(name), name[:_MAX_NAME]))
     # One known name is enough: the others may be a place or a department.
-    if names and not any(_known_employer(name, known) for name in names):
-        start = text.index(names[0])
-        found.append((start, start + len(names[0]), names[0]))
+    if names and not any(known.names(name) for _, name in names):
+        start, name = names[0]
+        found.append((start, start + len(name), name))
     return found
 
 
 # ---- degrees, certificates, clearances and languages ----------------------
 
 _BACHELOR = r"\b(?:B\.?Sc|B\.?Tech|B\.?Com|B\.?Eng|BBA|BCA|LLB)\b"
-_MASTER = r"\b(?:M\.?Sc|M\.?Tech|M\.?Com|M\.?Eng|MCA|LLM)\b"
+_MASTER = r"\b(?:M\.?Sc|M\.?Tech|M\.?Com|M\.?Eng|MCA|LL\.M)\b"
+_MASTER_SHOWN = (rf"(?i:\bmaster'?s?\sdegree|\bmaster's|\bmasters in|postgrad|{_MASTER})|(?i:\bmaster) of [A-Z]|\bMBA\b"
+                 r"|\bM\.[AS]\b|(?<!, )\bM[AS]\b(?= in\b| degree|[^\n]*(?i:universit|college))(?! (?:Office|Excel|Word|SQL|Teams))"
+                 r"|(?i:universit|college)[^\n]*(?<!, )\bM[AS]\b")
+_DOCTOR_SHOWN = r"(?i:doctorate|doctoral|\bdoctor of|\bPh\.?D)"
 # (claimed in the draft, shown in the CV)
 _DEGREES = [
     (re.compile(rf"\b[Bb]achelor'?s?(?:'s)?\sdegree|\b[Bb]achelor's\b|\bBachelor of (?=[A-Z])|{_BACHELOR}"),
-     re.compile(rf"bachelor|{_BACHELOR}|\bB\.?[AES]\b|undergrad|graduat|degree|universit|college|master|{_MASTER}", re.I)),
+     re.compile(rf"(?i:bachelor|{_BACHELOR}|undergrad|graduat|(?<!360 )\bdegree\b(?! of)|universit|college)"
+                rf"|\bB\.?[AES]\b|{_MASTER_SHOWN}|{_DOCTOR_SHOWN}")),
     (re.compile(rf"\b[Mm]aster'?s?\sdegree|\b[Mm]aster's\b|\bMaster of (?=[A-Z])|{_MASTER}"),
-     re.compile(rf"\bmaster'?s|\bmaster of|\bmaster degree|{_MASTER}|\bM\.?[AS]\b|\bMBA\b|postgrad|doctor|\bPh\.?D", re.I)),
-    (re.compile(r"\b[Dd]octorate|\b[Dd]octoral degree"), re.compile(r"doctor|\bPh\.?D", re.I)),
+     re.compile(rf"{_MASTER_SHOWN}|{_DOCTOR_SHOWN}")),
+    (re.compile(r"\b[Dd]octorate|\b[Dd]octoral degree"), re.compile(_DOCTOR_SHOWN)),
 ]
 _SCHOOL = re.compile(
     rf"\b(?i:graduated? from|studied at|degree from)\s(?:the\s)?(?P<name>{_NAME})")
@@ -438,6 +481,11 @@ _NOT_IN_CERTIFICATE = {"I", "As", "A", "An", "My", "The", "Am", "With", "And"}
 _CERTIFIED_THING = re.compile(
     r"\s(?:company|supplier|vendor|partner|product|facility|plant|factory|lab|organi[sz]ation|process|system)s?\b", re.I)
 _CERTIFICATE_SHOWN = re.compile(r"certif|licen[cs]e|accredit|chartered|\b(?:CPA|CFA|PMP|CISSP|ACCA|CCNA|CSM|CA)\b", re.I)
+_CERTIFICATES_HEADING = re.compile(r"\W*(?:[\w&]+\s){0,3}?certifi(?:cations|cates)(?:\s[\w&]+){0,3}\W*", re.I)
+_OTHER_HEADING = re.compile(
+    r"\W*(?:[\w&]+\s){0,2}?(?:skills|experience|education|projects?|languages?|interests|summary|employment|history"
+    r"|references|awards|tools)\W*", re.I)
+_CLEARANCE_SHOWN = re.compile(r"\b(?:SC|DV|security)[- ]cleared\b|\bclearance:", re.I)
 _CLEARANCE = re.compile(r"\b(?:(?:security|SC|DV|TS/SCI|top secret|secret)\s){1,3}clearance\b", re.I)
 _LANGUAGES = ("Arabic|Bengali|Cantonese|Chinese|Czech|Danish|Dutch|Farsi|Filipino|Finnish|French|German|Greek|Gujarati"
               "|Hebrew|Hindi|Hungarian|Indonesian|Italian|Japanese|Kannada|Korean|Malay|Malayalam|Mandarin|Marathi"
@@ -452,29 +500,49 @@ _SPOKEN = re.compile(
     rf"|\b(?P<one>{_LANGUAGES})\s(?:\((?i:{_FLUENCY}|[ABC][12])|(?i:speaker|proficiency|fluency)\b)")
 
 
-def _credentials(text: str, known: str) -> list[tuple[int, int, str, str]]:
+def _certificate_lines(known: str) -> list[str]:
+    """CV lines about certificates: those that say so, and those listed under such a heading."""
+    lines, listed = [], 0
+    for line in known.splitlines():
+        if _CERTIFICATES_HEADING.fullmatch(line):
+            listed = 8
+            lines.append(line)
+        elif _OTHER_HEADING.fullmatch(line):
+            listed = 0
+        elif line.strip():
+            if listed or _CERTIFICATE_SHOWN.search(line):
+                lines.append(line)
+            listed = max(0, listed - 1)
+    return lines
+
+
+def _credentials(text: str, known: _Known) -> list[tuple[int, int, str, str]]:
     """Return (start, end, type, wording) for each credential the CV does not show."""
     found = []
     for claim, shown in _DEGREES:
         match = claim.search(text)
-        if match and not shown.search(known):
+        if match and not known.shows(shown):
             found.append((*match.span(), "education", match.group()))
     for match in _SCHOOL.finditer(text):
         name = match["name"][:_MAX_NAME].rstrip(".&- ")
-        if not _known_employer(name, known):
+        if not known.names(name):
             found.append((match.start("name"), match.end("name"), "education", name))
     for match in _CERTIFICATE.finditer(text):
         if _CERTIFIED_THING.match(text, match.end()) or _CERTIFIED_THING.match(f" {match['last']}"):
             continue
-        name = " ".join(word for word in (match["first"] or "").split() if word not in _NOT_IN_CERTIFICATE)
-        if match["first"] and not name:
+        words = [word for word in re.finditer(r"\S+", match["first"] or "") if word.group() not in _NOT_IN_CERTIFICATE]
+        if match["first"] and not words:
             continue
-        name = (name or match["last"])[:_MAX_NAME].rstrip(".&- ")
+        start = match.start("first") + words[0].start() if words else match.start()
+        name = (" ".join(word.group() for word in words) or match["last"])[:_MAX_NAME].rstrip(".&- ")
+        wording = text[start:match.end()][:_MAX_NAME + 20].rstrip(". ")
+        initials = "".join(re.findall(r"\b[A-Z]", wording))
+        if len(initials) > 2 and re.search(rf"\b{initials}\b", known.text):  # "CKA"
+            continue
         # A trade in small letters may be worded differently in the CV.
-        if not _CERTIFICATE_SHOWN.search(known) or (name[0].isupper() and not _known_employer(name, known)):
-            wording = match.group()[match.group().index(name) if match["first"] else 0:]
-            found.append((*match.span(), "certificate", wording[:_MAX_NAME + 20].rstrip(". ")))
-    if not re.search(r"\bclear(?:ance|ed)\b", known, re.I):
+        if not any(not name[0].isupper() or _known_employer(name, line) for line in known.certificates):
+            found.append((start, match.end(), "certificate", wording))
+    if not (known.shows(_CLEARANCE) or known.shows(_CLEARANCE_SHOWN)):
         found += [(*match.span(), "clearance", match.group()) for match in _CLEARANCE.finditer(text)]
     for match in _SPOKEN.finditer(text):
         group = "list" if match["list"] else "one"
@@ -482,7 +550,7 @@ def _credentials(text: str, known: str) -> list[tuple[int, int, str, str]]:
             continue
         for language in re.finditer(_LANGUAGES, match[group]):
             names = "|".join(filter(None, (language.group(), _SAME_LANGUAGE.get(language.group()))))
-            if not re.search(rf"\b(?:{names})\b", known, re.I):
+            if not known.shows(re.compile(rf"\b(?:{names})\b", re.I)):
                 start = match.start(group) + language.start()
                 found.append((start, start + len(language.group()), "language", language.group()))
     return found
@@ -507,9 +575,11 @@ def _sentences(draft: str) -> list[tuple[str, bool]]:
         elif text:
             blocks.append((text, bool(bullet)))
         open_line = bool(text) and (text[-1].islower() or (len(text) >= 60 and text[-1] not in ".!?:"))
+    # A longer one is no sentence; cutting it keeps each step of the check short.
     return [
-        (sentence, listed) for text, listed in blocks
+        (sentence[start:start + _MAX_SENTENCE], listed) for text, listed in blocks
         for sentence in re.split(r"(?<=[.!?])\s+(?=[^a-z])", text) if not sentence.endswith("?")
+        for start in range(0, len(sentence), _MAX_SENTENCE)
     ]
 
 
@@ -530,13 +600,15 @@ def _quote(sentence: str, start: int) -> str:
 
 def _is_harmless(text: str, number: _Number, skill_ends: set[int]) -> bool:
     before, after = text[max(0, number.start - 30):number.start], text[number.end:number.end + 60]
-    around = f"{text[max(0, number.start - 60):number.start]} {after}"
-    if _START.search(around) and _TIME_SPAN.match(text, number.start):
-        return True
-    if number.kind in ("money", "plain") and _PAY.search(around) and _PAY_HOPED.search(around):
-        return True
-    if _PLACE.search(around) and _DISTANCE.match(text, number.start):
-        return True
+    longer = text[max(0, number.start - 60):number.start]
+    if not (_RESULT.search(longer) or _EXPERIENCE_AFTER.match(after)):
+        span, distance = _TIME_SPAN.match(text, number.start), _DISTANCE.match(text, number.start)
+        if (span and (span["notice"] or _START.search(longer))) or (
+            distance and (distance["away"] or _PLACE.search(longer))
+        ):
+            return True
+        if number.kind in ("money", "plain") and _PAY.search(longer) and _PAY_HOPED.search(f"{longer} {after}"):
+            return True
     if number.kind == "percent":
         return number.value == 100 and bool(_ALL_IN.search(before) or _ALL_IN_AFTER.match(after))
     if number.kind != "plain":
@@ -554,14 +626,16 @@ def _is_harmless(text: str, number: _Number, skill_ends: set[int]) -> bool:
 def unsupported_claims(
     draft: str, cv_text: str | Facts, *, job: dict[str, Any] | None = None,
     profile: dict[str, Any] | None = None, kind: str = "", today: int | None = None,
-) -> list[dict[str, str]]:
+    ends: float | None = None,
+) -> list[dict[str, str]] | None:
     """List facts the draft states about the candidate that the CV does not show.
 
     ``profile`` is what the user confirmed, and counts as well as the CV. Each
     item has a ``type`` (experience, number, date, employer, education, certificate,
     clearance, language or skill), a ``message`` for
     the user and the ``quote`` it is about. To check several drafts, read the
-    CV once with ``Facts(cv_text)`` and pass that.
+    CV once with ``Facts(cv_text)`` and pass that. Returns None, not a part of the
+    list, when the ``monotonic`` time reaches ``ends``.
     """
     job, profile = job or {}, profile or {}
     today = today or date.today().year
@@ -574,13 +648,16 @@ def unsupported_claims(
     if years:
         cv.worked.add(float(years))
     notes = kind == "interview_notes"
-    known = f"{cv.text}\n{confirmed}"
+    known = _Known(f"{cv.text}\n{confirmed}")
+    employers = _Known(f"{known.text}\n{job.get('company') or ''}")
     letter = kind == "cover_letter" or bool(_GREETING.search(draft))
     items: dict[str, dict[str, str]] = {}
 
     for sentence, listed in _sentences(draft):
         if len(items) >= _MAX_ITEMS:
             break
+        if ends is not None and monotonic() >= ends:
+            return None
         text = sentence
         if len(str(job.get("title") or "").split()) > 1:
             text = _hide(text, job["title"], _TITLE)
@@ -629,7 +706,7 @@ def unsupported_claims(
                 report("number", f'"{match.group()}" is not in your CV.', match.start())
         # A letter may mention a skill or company without claiming it; a CV line may not.
         unclear = letter and not listed and not _ACTION.match(text)
-        for start, end, name in _employers(text, not (letter or notes), f"{known}\n{job.get('company') or ''}"):
+        for start, end, name in _employers(text, not (letter or notes), employers):
             if claimed(start, end, unclear and not _AT_FIRST.search(text[:start])):
                 report("employer", f'"{name}" is not in your CV.', start)
         for start, end, type_, wording in _credentials(text, known):
@@ -646,20 +723,42 @@ Draft = tuple[str, dict[str, Any], str]  # content, job, kind
 
 
 def _check_all(drafts: list[Draft | None], cv_text: str, profile: dict[str, Any]) -> list[list[dict[str, str]] | None]:
-    cv = Facts(cv_text)
-    return [
-        unsupported_claims(draft[0], cv, job=draft[1], profile=profile, kind=draft[2]) if draft else None
-        for draft in drafts
-    ]
+    ends = monotonic() + _MAX_SECONDS
+    try:
+        cv = Facts(cv_text)
+    except Exception as exc:
+        print(f"[user-draft-check] cv not read: {type(exc).__name__}", flush=True)
+        return [None] * len(drafts)
+
+    def check(draft: Draft | None) -> list[dict[str, str]] | None:
+        if not draft or len(draft[0]) > _MAX_CHARS or monotonic() >= ends:
+            return None
+        try:
+            return unsupported_claims(draft[0], cv, job=draft[1], profile=profile, kind=draft[2], ends=ends)
+        except Exception as exc:
+            # Only the type: a message can quote the draft.
+            print(f"[user-draft-check] draft not checked: {type(exc).__name__}", flush=True)
+            return None
+
+    return [check(draft) for draft in drafts]
 
 
 async def check_off_loop(
-    drafts: list[Draft | None], cv_text: str, profile: dict[str, Any]
+    workspace_id: str, drafts: list[Draft | None], cv_text: str, profile: dict[str, Any]
 ) -> list[list[dict[str, str]] | None]:
-    """Check each draft in the small pool, so a burst of requests waits its turn.
+    """Check each draft in the small pool, one call at a time for each workspace.
 
-    Call this with no database transaction open. ``None`` stays ``None``.
+    Call this with no database transaction open, since it may wait. ``None`` means
+    not checked: it was passed in, the draft is too long or broke the check, or the
+    time for one request is used up.
     """
     if not any(drafts):
         return [None] * len(drafts)
-    return await asyncio.get_running_loop().run_in_executor(_workers, _check_all, drafts, cv_text, profile)
+
+    async def take_turn() -> list[list[dict[str, str]] | None]:
+        async with turn:
+            return await asyncio.get_running_loop().run_in_executor(_workers, _check_all, drafts, cv_text, profile)
+
+    turn = _turns.setdefault(workspace_id, asyncio.Lock())
+    # A request that is given up leaves its thread running, so it keeps its turn too.
+    return await asyncio.shield(take_turn())
