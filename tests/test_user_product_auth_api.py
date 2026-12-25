@@ -326,3 +326,15 @@ def test_unreachable_database_gives_one_clear_answer(capsys):
     assert response.status_code == 503 and "not available" in response.json()["detail"]
     printed = capsys.readouterr().out
     assert "setup_user_db.py" in printed and "hidden-pw" not in printed
+
+
+def test_browsers_always_check_for_newer_pages_and_scripts():
+    from api.app import create_app
+
+    client = TestClient(create_app())
+    for path in ("/user-login.html", "/js/user-auth.js"):
+        response = client.get(path)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-cache"
+        # Unchanged files still cost almost nothing.
+        again = client.get(path, headers={"If-None-Match": response.headers["etag"]})
+        assert again.status_code == 304

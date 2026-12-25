@@ -298,6 +298,9 @@ class _GateMiddleware(BaseHTTPMiddleware):
         csp_header = _csp_header_name()
         if csp_header:
             response.headers.setdefault(csp_header, CONTENT_SECURITY_POLICY)
+        if not request.url.path.startswith("/api"):
+            # Without this, browsers may keep running an old script after an update.
+            response.headers.setdefault("Cache-Control", "no-cache")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
