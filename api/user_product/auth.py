@@ -8,10 +8,14 @@ logging them.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Any, TypeVar
 
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
@@ -20,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_product.models import Account, AccountToken, UserSession, Workspace, utc_now
 
+T = TypeVar("T")
 VERIFY_EMAIL = "verify_email"
 RESET_PASSWORD = "reset_password"
 _TOKEN_PURPOSES = frozenset({VERIFY_EMAIL, RESET_PASSWORD})
@@ -29,6 +34,16 @@ _DECOY_PASSWORD_HASH = _hasher.hash("not-a-user-product-password")
 
 class InvalidAccountToken(ValueError):
     """A token is unknown, expired, reused, or for the wrong lifecycle action."""
+
+
+# Argon2 is slow and uses 64 MB a call. Two at a time keep the API responsive
+# without letting a burst of sign-ins use up the server's memory.
+_hash_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="user-password")
+
+
+async def off_loop(function: Callable[..., T], *args: Any) -> T:
+    """Run ``hash_password`` or ``password_matches`` without blocking other requests."""
+    return await asyncio.get_running_loop().run_in_executor(_hash_workers, function, *args)
 
 
 def hash_password(password: str) -> str:
@@ -62,10 +77,11 @@ async def authenticate_account(
     """Authenticate without making account existence observable by Argon2 timing."""
     found = await find_account_workspace(session, email=email)
     if found is None:
-        password_matches(_DECOY_PASSWORD_HASH, password)
+        await off_loop(password_matches, _DECOY_PASSWORD_HASH, password)
         return None
     account, workspace = found
-    return (account, workspace) if password_matches(account.password_hash, password) else None
+    matches = await off_loop(password_matches, account.password_hash, password)
+    return (account, workspace) if matches else None
 
 
 @dataclass(frozen=True)
@@ -145,7 +161,7 @@ async def verify_email(session: AsyncSession, *, raw_token: str) -> Account:
 async def reset_password(session: AsyncSession, *, raw_token: str, new_password: str) -> Account:
     """Consume a reset capability, rotate the password, and kill old sessions."""
     account = await consume_account_token(session, raw_token=raw_token, purpose=RESET_PASSWORD)
-    account.password_hash = hash_password(new_password)
+    account.password_hash = await off_loop(hash_password, new_password)
     await revoke_account_sessions(session, account_id=account.id)
     await session.flush()
     return account
