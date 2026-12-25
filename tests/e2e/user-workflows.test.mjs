@@ -124,6 +124,17 @@ test('server pause is stated plainly', async () => {
   page.close();
 });
 
+test('the career page field says which sites are searched and which are only searched', async () => {
+  const page = boot({ '/auto-apply': apply({ company_boards: ['teamtailor:acme'] }) });
+  const field = page.$('applyForm').elements.company_boards;
+  await waitFor(() => field.value === 'teamtailor:acme');
+  const help = page.$(field.getAttribute('aria-describedby')).textContent;
+  for (const name of ['Greenhouse', 'Lever', 'Ashby', 'Workable', 'Teamtailor']) assert.match(help, new RegExp(name));
+  assert.match(help, /Auto-Apply does not send applications to Teamtailor/);
+  assert.doesNotMatch(page.$('auto-apply').querySelector('.ud-lede').textContent, /Teamtailor/);
+  page.close();
+});
+
 test('every control in the new sections has a name', async () => {
   const page = boot({ '/tracker': [{ job_id: 'j1', title: 'T', company: 'C', url: null, stage: 'applied', notes: '' }] });
   await waitFor(() => page.$('trackerList').children.length === 1);

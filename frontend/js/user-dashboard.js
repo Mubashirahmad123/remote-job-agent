@@ -390,6 +390,7 @@
     var labels = {
       source_unavailable: 'The board could not be reached.',
       invalid_source_response: 'The board returned an unexpected response.',
+      custom_domain: 'This company uses its own web address for jobs, which we cannot search.',
       response_too_large: 'The board response exceeded the size limit.',
       profile_roles_missing: 'Add target roles to your profile.',
       time_limit: 'Skipped because this run took too long.',
