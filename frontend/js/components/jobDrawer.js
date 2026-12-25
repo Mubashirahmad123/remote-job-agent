@@ -136,7 +136,7 @@ JobAgent.jobDrawer = {
             <span>•</span>
             <span>${esc(job.timezone)}</span>
             <span>•</span>
-            <span class="text-cyan" style="color: var(--accent-cyan);">${esc(job.salary || 'Competitive')}</span>
+            <span class="text-cyan" style="color: var(--accent-cyan);">${esc(job.salary || 'Salary not listed')}</span>
           </div>
         </div>
 
@@ -177,14 +177,7 @@ JobAgent.jobDrawer = {
 
         <div>
           <div class="drawer-section-title">Full Job Description</div>
-          <div class="drawer-description-text">${esc(job.summary || '')}
-
-Role Requirements:
-• 3+ years of professional software engineering experience.
-• Hands-on familiarity building production grade applications with ${esc(stack.join(', ') || 'modern tooling')}.
-• Proven track record working with distributed remote teams across asynchronous workflows.
-• Clean code principles, unit testing coverage, and collaborative git practices.
-          </div>
+          <div class="drawer-description-text">${esc(job.summary || 'No description recorded.')}</div>
         </div>
       `;
     }

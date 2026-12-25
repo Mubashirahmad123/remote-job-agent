@@ -13,6 +13,7 @@ from urllib.parse import quote
 from api import apply_state
 from api.fill_claims import refresh_fill_claim, release_fill_claim
 from api.review_runs import begin_run, finish_run, expire_run
+from tools.resume_errors import InsufficientCVDataError
 
 logger = logging.getLogger(__name__)
 HEARTBEAT_SECONDS = 15
@@ -76,12 +77,15 @@ def run_review(fingerprint, claimed_at, work):
             logger.exception('Review fill failed for %s after %.2fs', fingerprint, time.monotonic() - started)
             # The synchronous caller keeps its existing exception contract.
             # A later status read gets a safe message, not private exception data.
+            # The CV refusal is written for the operator, so it is kept as is.
             outcome['error'] = error
+            message = (str(error) if isinstance(error, InsufficientCVDataError) else
+                       'Review fill failed. Check server logs; use Regenerate to retry.')
             try:
                 conn = apply_state.connect()
                 try:
                     finish_run(conn, fingerprint, run_id, claimed_at,
-                               failure('Review fill failed. Check server logs; use Regenerate to retry.'))
+                               failure(message))
                 finally:
                     conn.close()
             except Exception:

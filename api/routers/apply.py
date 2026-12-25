@@ -3,6 +3,7 @@
 Gate placement (submit unreachable, not merely unrequested):
   - any `mode` other than "review" -> 400 (never dispatch).
   - dream tier -> 422 via DreamTierForbidden (well-formed but forbidden).
+  - CV with no real experience or skills -> 422, and no package is made.
   - unknown fingerprint -> 404.
   - already packaged -> 409 AlreadyPackaged (regenerate is the override).
   - concurrent duplicate fill -> 409 FillInProgress (claim-first, see
@@ -22,6 +23,7 @@ from api.deps import action_budget, require_actor, require_apply_token, require_
 from api.errors import failure, missing
 from api.mappers import to_job_out
 from api.schemas import ApplyIntentOut, ApplyIntentRequest, ApplyQueueOut, ApplyRequest, ApplySubmitOut, ApplySubmitRequest
+from tools.resume_errors import InsufficientCVDataError
 
 router = APIRouter(tags=["apply"])
 
@@ -72,7 +74,7 @@ def apply_review(
                 + ". Skip it for now — the running fill will produce the package."
             ),
         )
-    except apply_service.DreamTierForbidden as e:
+    except (apply_service.DreamTierForbidden, InsufficientCVDataError) as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         raise failure("Apply fill", e)

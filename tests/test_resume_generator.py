@@ -2,10 +2,14 @@
 import sys
 import os
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from tools.resume_errors import InsufficientCVDataError
 from tools.resume_generator import (
     _build_smart_prompt,
+    _generate_fallback_resume,
     _strip_llm_footer,
     generate_resume_for_job,
 )
@@ -169,3 +173,150 @@ class TestGenerateOutParam:
         result = rg.generate_resume_for_job(dict(JOB), output_folder=str(tmp_path),
                                             skip_existing=False)
         assert result == str(tmp_path / "r.pdf")
+
+
+# =============================================================================
+# FALLBACK RESUME — nothing the CV does not say
+# =============================================================================
+
+# Text the old fallback made up, or used to plug a gap in the parsed CV.
+INVENTED = (
+    "Technology Company", "2022 - Present", "Software Developer", "Developer |",
+    "| Company", "Bachelor", "University", "related field", "Results-driven",
+    "Proficient in", "agile", "RESTful", "Candidate", "None",
+)
+
+
+def _profile(**fields):
+    """A profile shaped like tools.cv_parser output: every key, all empty."""
+    empty = {"name": "Test Person", "email": "", "phone": "", "location": "",
+             "skills": [], "frameworks": [], "databases": [], "languages": [],
+             "experience": [], "education": []}
+    return {**empty, **fields}
+
+
+def _assert_nothing_invented(text):
+    found = [phrase for phrase in INVENTED if phrase in text]
+    assert not found, f"invented text in fallback resume: {found}\n{text}"
+
+
+class TestFallbackResumeIsGrounded:
+    """When every LLM is down the resume may only repeat the parsed CV."""
+
+    def test_full_profile_is_kept(self):
+        text = _generate_fallback_resume(JOB, CV_PROFILE)
+        assert text.startswith("# Mubashir Ahmad\n")
+        assert "### Software Engineer | RealCo | 2022 - Present" in text
+        assert "- Built real things" in text
+        assert "BSc Computer Science" in text and "Real University" in text
+        assert "React, Python, FastAPI, Next.js, PostgreSQL, JavaScript" in text
+        for claim in ("Results-driven", "Proficient in"):
+            assert claim not in text
+
+    def test_no_experience_or_education_leaves_the_sections_out(self):
+        text = _generate_fallback_resume(JOB, _profile(skills=["Python"]))
+        _assert_nothing_invented(text)
+        assert "Python" in text
+        assert "## Experience" not in text
+        assert "## Education" not in text
+
+    def test_job_tech_stack_is_never_listed_as_a_skill(self):
+        text = _generate_fallback_resume(JOB, _profile(experience=[
+            {"title": "Data Analyst", "company": "RealCo", "duration": "2021"}]))
+        _assert_nothing_invented(text)
+        assert "## Technical Skills" not in text
+        for tech in ("React", "Node.js", "PostgreSQL"):
+            assert tech not in text
+
+    @pytest.mark.parametrize("entry, heading", [
+        ({"company": "RealCo", "duration": "2021"}, "### RealCo |  | 2021"),
+        ({"title": "Data Analyst", "duration": "2021"}, "### Data Analyst |  | 2021"),
+        ({"title": "Data Analyst", "company": "RealCo"}, "### Data Analyst | RealCo"),
+        ({"title": None, "company": "RealCo", "duration": None}, "### RealCo"),
+    ])
+    def test_missing_job_fields_are_not_filled_in(self, entry, heading):
+        """Dates stay in the third slot: save_resume_pdf reads by position."""
+        text = _generate_fallback_resume(JOB, _profile(experience=[entry]))
+        _assert_nothing_invented(text)
+        assert heading in text.splitlines()
+
+    @pytest.mark.parametrize("entry, line", [
+        ({"degree": "BSc Physics"}, "- **BSc Physics**"),
+        ({"institution": "Real College", "year": "2019"}, "- Real College (2019)"),
+        ({"degree": "BSc Physics", "institution": None, "year": None}, "- **BSc Physics**"),
+    ])
+    def test_missing_education_fields_are_not_filled_in(self, entry, line):
+        text = _generate_fallback_resume(
+            JOB, _profile(skills=["Python"], education=[entry]))
+        _assert_nothing_invented(text)
+        assert line in text.splitlines()
+
+    def test_blank_entries_do_not_leave_empty_sections(self):
+        text = _generate_fallback_resume(JOB, _profile(
+            skills=["Python", "", None], experience=[{"title": "", "company": " "}],
+            education=[{"year": "2019"}]))
+        _assert_nothing_invented(text)
+        assert "## Experience" not in text
+        assert "## Education" not in text
+
+    def test_unknown_name_is_left_out(self):
+        text = _generate_fallback_resume(JOB, _profile(name="", skills=["Python"]))
+        _assert_nothing_invented(text)
+        assert not text.startswith("# ")
+
+    @pytest.mark.parametrize("profile", [
+        None, {}, _profile(),
+        _profile(skills=[" "], experience=[{"title": "", "duration": "2021"}]),
+        _profile(education=[{"degree": "BSc Physics"}]),
+    ])
+    def test_refuses_without_real_experience_or_skills(self, profile):
+        with pytest.raises(InsufficientCVDataError, match="experience or skills"):
+            _generate_fallback_resume(JOB, profile)
+
+
+class TestRefusalReachesTheCaller:
+    """The refusal must escape the generator, and no PDF may be written."""
+
+    def test_refuses_before_asking_an_llm_to_write_from_nothing(self, monkeypatch, tmp_path):
+        import tools.resume_generator as rg
+
+        prompts = []
+        monkeypatch.setattr(rg, "_load_cv_profile", lambda path=None: None)
+        monkeypatch.setattr(rg, "_get_base_resume_text", lambda profile, path=None: "")
+        monkeypatch.setattr(rg, "generate_with_fallback",
+                            lambda prompt, task="": prompts.append(prompt))
+        with pytest.raises(InsufficientCVDataError):
+            rg.generate_resume_for_job(dict(JOB), output_folder=str(tmp_path),
+                                       skip_existing=False)
+        assert prompts == []
+        assert list(tmp_path.iterdir()) == []
+
+    def test_refuses_when_llms_fail_and_the_cv_did_not_parse(self, monkeypatch, tmp_path):
+        import tools.resume_generator as rg
+
+        def all_down(prompt, task=""):
+            raise Exception("All LLM providers failed")
+
+        monkeypatch.setattr(rg, "_load_cv_profile", lambda path=None: None)
+        monkeypatch.setattr(rg, "_get_base_resume_text", lambda profile, path=None: "CV text")
+        monkeypatch.setattr(rg, "generate_with_fallback", all_down)
+        with pytest.raises(InsufficientCVDataError):
+            rg.generate_resume_for_job(dict(JOB), output_folder=str(tmp_path),
+                                       skip_existing=False)
+        assert list(tmp_path.iterdir()) == []
+
+    def test_pdf_header_shows_no_placeholder_name_or_title(self, monkeypatch, tmp_path):
+        import pdfplumber
+        import tools.resume_generator as rg
+
+        profile = _profile(name="", skills=["Python"])
+        monkeypatch.setattr(rg, "_load_cv_profile", lambda path=None: dict(profile))
+        monkeypatch.setattr(rg, "generate_tailored_resume",
+                            lambda job, cv_profile=None: _generate_fallback_resume(job, profile))
+        path = rg.generate_resume_for_job({"company": "TestCorp"},
+                                          output_folder=str(tmp_path), skip_existing=False)
+        with pdfplumber.open(path) as pdf:
+            text = pdf.pages[0].extract_text()
+        assert "Python" in text
+        assert "CANDIDATE" not in text.upper()
+        assert "Software Developer" not in text

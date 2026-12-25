@@ -480,6 +480,32 @@ describe('happy path — live API', () => {
     }
   });
 
+  test('the drawer shows only the job text that was scraped, nothing added', () => {
+    // Four generic "Role Requirements" bullets used to be appended to every
+    // description, and a missing salary was shown as "Competitive" — both read
+    // as facts about the job that the posting never stated.
+    const doc = ctx.window.document;
+    const drawer = ctx.window.JobAgent.jobDrawer;
+    const describe = (job) => {
+      drawer.open({ job_title: 'Data Analyst', company: 'Acme', timezone: 'EU', ...job });
+      return doc.querySelector('.drawer-description-text').textContent;
+    };
+    try {
+      const summary = 'Own the weekly report.\nWork with <finance>.';
+      assert.equal(describe({ summary, tech_stack: 'python, sql' }), summary);
+      assert.doesNotMatch(drawer.drawerBody.textContent, /Competitive/);
+      assert.match(drawer.drawerBody.textContent, /Salary not listed/);
+
+      assert.equal(describe({ summary: '', tech_stack: '' }), 'No description recorded.');
+      assert.doesNotMatch(drawer.drawerBody.textContent, /Role Requirements|modern tooling/);
+
+      describe({ summary, salary: '$90k' });
+      assert.match(drawer.drawerBody.textContent, /\$90k/);
+    } finally {
+      drawer.close();
+    }
+  });
+
   test('demo package download refuses honestly instead of shipping a fake .zip', () => {
     const doc = ctx.window.document;
     const studio = ctx.window.JobAgent.resumeStudio;

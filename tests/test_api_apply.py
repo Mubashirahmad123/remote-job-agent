@@ -252,6 +252,28 @@ class TestApplyFillOnly:
         r = client.post(f"/api/apply/{FP_DREAM}", json={"mode": "review"}, headers=_AUTH_HEADERS)
         assert r.status_code == 422
 
+    def test_no_cv_data_422_and_no_package(self, client, monkeypatch):
+        """A refused resume must not become a package with a blank resume."""
+        import agents.auto_applier as aa
+        import api.apply_state as apply_state
+        from tools.resume_errors import InsufficientCVDataError
+
+        _fake_env(monkeypatch)
+        packaged = []
+
+        def refuse(job):
+            raise InsufficientCVDataError("no work experience or skills could be read")
+
+        monkeypatch.setattr(apply_service, "_prepare_submit_materials", refuse)
+        monkeypatch.setattr(aa, "generate_apply_package",
+                            lambda *a, **k: packaged.append(a) or "/tmp/fake-pkg")
+        for _ in range(2):  # the claim is released, so a retry is not a 409
+            r = client.post(f"/api/apply/{FP_GOOD}", json={"mode": "review"}, headers=_AUTH_HEADERS)
+            assert r.status_code == 422, r.text
+            assert "no work experience or skills" in r.json()["detail"]
+        assert packaged == []
+        assert apply_state.get_package_record(FP_GOOD) is None
+
     def test_submit_unreachable_with_confirm_env(self, client, monkeypatch):
         monkeypatch.setenv("AUTO_APPLY_CONFIRM", "true")
         _fake_env(monkeypatch)

@@ -129,6 +129,19 @@ class TestResume:
         r = client.post(f"/api/resume/{FP}")
         assert r.status_code == 502
 
+    def test_post_refusal_says_why(self, client, monkeypatch):
+        """A CV with nothing to write from is the operator's to fix, so the
+        reason reaches them instead of an opaque 502 incident."""
+        from tools.resume_errors import InsufficientCVDataError
+
+        def refuse(fp):
+            raise InsufficientCVDataError("no work experience or skills could be read")
+
+        monkeypatch.setattr(materials, "generate_resume", refuse)
+        r = client.post(f"/api/resume/{FP}")
+        assert r.status_code == 422
+        assert "no work experience or skills" in r.json()["detail"]
+
     def test_download_ok(self, client, monkeypatch, tmp_path):
         pdf = tmp_path / "tailored.pdf"
         pdf.write_bytes(b"%PDF-1.4 fake")

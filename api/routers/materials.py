@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from api import materials
 from api.deps import action_budget, require_token
 from api.errors import failure
+from tools.resume_errors import InsufficientCVDataError
 
 router = APIRouter(tags=["materials"])
 
@@ -20,6 +21,9 @@ def create_resume(
         return materials.generate_resume(job_fingerprint)
     except LookupError:
         raise HTTPException(status_code=404, detail="Job not found")
+    except InsufficientCVDataError as e:
+        # Written for the operator, who is the one who can fix the CV.
+        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         raise failure("Resume generation", e)
 

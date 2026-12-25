@@ -12,6 +12,7 @@ from pathlib import Path
 from datetime import datetime
 from dotenv import load_dotenv
 from tools.font_utils import UnicodePDF
+from tools.resume_errors import InsufficientCVDataError
 
 load_dotenv()
 
@@ -291,8 +292,8 @@ def _build_smart_prompt(job, cv_profile, base_text):
     2. Includes relevant CV sections only
     3. Emphasizes matching skills
     """
-    job_title = job.get("job_title", "Software Developer")
-    company = job.get("company", "Company")
+    job_title = job.get("job_title") or "Not stated"
+    company = job.get("company") or "Not stated"
     tech_stack = job.get("tech_stack", "")
     summary = job.get("summary", "")
 
@@ -428,6 +429,8 @@ def generate_tailored_resume(job, cv_profile=None):
 
     When ``cv_profile`` is not given, the job's ``selected_cv_path`` (set by
     the curator's multi-CV pick) is used first, falling back to ``CV_PATH``.
+
+    Raises InsufficientCVDataError when there is no CV content to write from.
     """
     selected_cv_path = job.get("selected_cv_path", "") if isinstance(job, dict) else ""
     if cv_profile is None:
@@ -437,6 +440,10 @@ def generate_tailored_resume(job, cv_profile=None):
 
     # Programmatically filter out projects/experience the user has rejected
     cv_profile, base_text = _filter_cv_data(cv_profile, base_text)
+
+    # No CV text and nothing parsed: an LLM could only make the resume up.
+    if not (base_text or "").strip():
+        _refuse_without_cv_data(job, cv_profile)
 
     prompt = _build_smart_prompt(job, cv_profile, base_text)
 
@@ -473,76 +480,83 @@ def _strip_llm_footer(text: str) -> str:
     return "\n".join(kept)
 
 
+def _cv_text(entry, key):
+    """One field of a parsed CV entry as stripped text, "" when absent."""
+    return str(entry.get(key) or "").strip()
+
+
+def _cv_skills(cv_profile):
+    """Every skill the parsed CV names, blanks dropped."""
+    profile = cv_profile or {}
+    return [
+        str(skill).strip()
+        for key in ("skills", "frameworks", "databases", "languages")
+        for skill in profile.get(key) or []
+        if skill and str(skill).strip()
+    ]
+
+
+def _cv_experience(cv_profile):
+    """Parsed jobs that say something: a title, a company or a description."""
+    return [
+        exp for exp in (cv_profile or {}).get("experience") or []
+        if any(_cv_text(exp, key) for key in ("title", "company", "description"))
+    ]
+
+
+def _refuse_without_cv_data(job, cv_profile):
+    """Raise when the CV gives no real experience and no real skills."""
+    if _cv_skills(cv_profile) or _cv_experience(cv_profile):
+        return
+    title = job.get("job_title") or "this job"
+    raise InsufficientCVDataError(
+        f"Resume for '{title}' not written: no work experience or skills could "
+        "be read from the CV. Check that CV_PATH points to a readable CV, then "
+        "try again."
+    )
+
+
 def _generate_fallback_resume(job, cv_profile):
-    """Generate a basic resume using actual CV data when all LLMs fail."""
-    name = "Candidate"
-    email = ""
-    phone = ""
-    location = ""
-    
-    if cv_profile:
-        name = cv_profile.get("name", "Candidate")
-        email = cv_profile.get("email", "")
-        phone = cv_profile.get("phone", "")
-        location = cv_profile.get("location", "")
+    """Generate a basic resume from the parsed CV alone when all LLMs fail.
 
-    job_title = job.get("job_title", "Software Developer")
-    tech_stack = job.get("tech_stack", "")
+    Whatever the CV does not say is left out. Raises InsufficientCVDataError
+    when it has neither experience nor skills.
+    """
+    _refuse_without_cv_data(job, cv_profile)
 
-    # Extract actual skills from CV
-    skills = []
     experience_lines = []
+    for exp in _cv_experience(cv_profile):
+        role, company, duration = (
+            _cv_text(exp, key) for key in ("title", "company", "duration"))
+        if not role:
+            role, company = company, ""
+        # save_resume_pdf reads these by position, so an unknown company keeps
+        # its empty slot; otherwise the dates would be printed as the employer.
+        heading = f"{role} | {company} | {duration}".rstrip(" |")
+        if heading:
+            experience_lines.append(f"### {heading}")
+        description = _cv_text(exp, "description")
+        if description:
+            experience_lines.append(f"- {description[:120]}")
+
     education_lines = []
-    
-    if cv_profile:
-        skills = (
-            cv_profile.get("skills", []) +
-            cv_profile.get("frameworks", []) +
-            cv_profile.get("databases", []) +
-            cv_profile.get("languages", [])
-        )
-        
-        for exp in cv_profile.get("experience", []):
-            company_name = exp.get("company", "Company")
-            role = exp.get("title", "Developer")
-            duration = exp.get("duration", "")
-            desc = exp.get("description", "")
-            experience_lines.append(f"### {role} | {company_name} | {duration}")
-            if desc:
-                experience_lines.append(f"- {desc[:120]}")
-        
-        for edu in cv_profile.get("education", []):
-            degree = edu.get("degree", "Bachelor's Degree")
-            school = edu.get("institution", "University")
-            year = edu.get("year", "")
-            education_lines.append(f"- **{degree}**, {school} ({year})")
+    for edu in cv_profile.get("education") or []:
+        degree, school, year = (
+            _cv_text(edu, key) for key in ("degree", "institution", "year"))
+        parts = [f"**{degree}**" if degree else "", school]
+        line = ", ".join(part for part in parts if part)
+        if line:
+            education_lines.append(f"- {line} ({year})" if year else f"- {line}")
 
-    if not experience_lines:
-        experience_lines = [
-            f"### Software Developer | Technology Company | 2022 - Present",
-            "  - Developed web applications and services using modern frameworks",
-            "  - Built RESTful APIs and database solutions",
-            "  - Collaborated in agile development teams"
-        ]
-    
-    if not education_lines:
-        education_lines = ["- Bachelor's degree in Computer Science or related field"]
-
-    resume = f"""# {name}
-
-## Professional Summary
-Results-driven software developer seeking a {job_title} position. Proficient in modern development tools, clean architecture, and building scalable software solutions.
-
-## Technical Skills
-{', '.join(skills[:15]) if skills else tech_stack}
-
-## Experience
-{chr(10).join(experience_lines)}
-
-## Education
-{chr(10).join(education_lines)}
-"""
-    return resume
+    name = _cv_text(cv_profile, "name")
+    skills = _cv_skills(cv_profile)
+    sections = [
+        f"# {name}" if name else "",
+        "## Technical Skills\n" + ", ".join(skills[:15]) if skills else "",
+        "## Experience\n" + "\n".join(experience_lines) if experience_lines else "",
+        "## Education\n" + "\n".join(education_lines) if education_lines else "",
+    ]
+    return "\n\n".join(section for section in sections if section) + "\n"
 
 
 # =============================================================================
@@ -590,7 +604,7 @@ def save_resume_pdf(resume_text, job_title, company, folder="resumes", cv_profil
         if cv_profile is None:
             cv_profile = _load_cv_profile(cv_path)
         profile_name = cv_profile.get("name", "").strip() if cv_profile else ""
-        candidate_name = profile_name or "Candidate"
+        candidate_name = profile_name
         email = cv_profile.get("email", "") if cv_profile else ""
         phone = cv_profile.get("phone", "") if cv_profile else ""
         location = cv_profile.get("location", "") if cv_profile else ""
@@ -622,6 +636,8 @@ def save_resume_pdf(resume_text, job_title, company, folder="resumes", cv_profil
             contact_parts = [p for p in [email, phone, location, linkedin, github] if p]
             if not contact_parts:
                 print("⚠️ Resume header has no contact info (profile missing email/phone/location)")
+            if not candidate_name:
+                print("⚠️ Resume header has no name (profile missing name)")
             pdf.add_header(candidate_name, title=job_title, contact_info=contact_parts)
 
             idx = 1 if header_rendered else 0
@@ -770,6 +786,10 @@ def generate_resume_for_job(job, output_folder="resumes", skip_existing=True, ou
     
     Returns:
         Path to PDF file, or None on failure
+
+    Raises:
+        InsufficientCVDataError: the CV has no real experience or skills to
+            write from. Callers must report it and produce no package.
     """
     print(f"📝 Generating tailored resume for: {job.get('job_title')} at {job.get('company')}")
 
@@ -792,8 +812,8 @@ def generate_resume_for_job(job, output_folder="resumes", skip_existing=True, ou
     if resume_text:
         pdf_path = save_resume_pdf(
             resume_text,
-            job.get("job_title", "Software Developer"),
-            job.get("company", "Company"),
+            job.get("job_title") or "",
+            job.get("company") or "",
             output_folder,
             cv_profile=cv_profile,
             cv_path=selected_cv_path or None,

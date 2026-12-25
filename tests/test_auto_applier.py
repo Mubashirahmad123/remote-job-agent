@@ -7,6 +7,8 @@ import shutil
 from pathlib import Path
 from datetime import datetime
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from agents.auto_applier import (
@@ -276,3 +278,42 @@ class TestSQLiteState:
         _increment_daily_stat("auto_submitted")
         after = _get_daily_auto_submit_count()
         assert after == before + 1
+
+
+class TestAutoApplyWithoutCVData:
+    """A refused resume stops the run: no package, no record, no tracker row."""
+
+    @pytest.mark.parametrize("score", [95, 75])
+    def test_refusal_is_reported_and_nothing_is_produced(self, monkeypatch, tmp_path, capsys, score):
+        import agents.auto_applier as aa
+        import agents.gemini_tools as gemini_tools
+        import tools.resume_generator as resume_generator
+        from tools.resume_errors import InsufficientCVDataError
+
+        def refuse(job, **kwargs):
+            raise InsufficientCVDataError("no work experience or skills could be read")
+
+        produced = []
+
+        def record(name):
+            return lambda *a, **k: produced.append(name)
+
+        monkeypatch.setattr(aa, "DB_PATH", tmp_path / "job_agent.db")
+        monkeypatch.setattr(resume_generator, "generate_resume_for_job", refuse)
+        monkeypatch.setattr(gemini_tools, "generate_cover_letter", record("letter"))
+        monkeypatch.setattr(gemini_tools, "save_cover_letter_pdf", record("letter pdf"))
+        for name in ("generate_apply_package", "generate_email_outreach",
+                     "_safe_open_browser", "_track_application"):
+            monkeypatch.setattr(aa, name, record(name))
+
+        job = {"job_title": "Dev", "company": "Acme", "match_score": score,
+               "job_fingerprint": "fp-no-cv", "apply_url": "https://example.com/j/1"}
+        result = aa.auto_apply(job)
+
+        assert produced == []
+        # "error" in the status is what batch_auto_apply counts as a failure.
+        assert result["status"] == "cv_data_error"
+        assert "no work experience or skills" in result["error"]
+        assert "no work experience or skills" in capsys.readouterr().out
+        # Not recorded as applied, so the job can be retried once the CV reads.
+        assert not aa._already_applied("fp-no-cv")

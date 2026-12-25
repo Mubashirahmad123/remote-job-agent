@@ -1,5 +1,21 @@
 # CHANGELOG.md
 
+## 2026-12-25 — no invented facts in fallback resumes or job details
+
+- `tools/resume_generator.py`: when every LLM fails, the fallback resume now
+  repeats only what the parsed CV says. The made-up job, degree and summary are
+  gone, the job's `tech_stack` is never listed as the applicant's skills, and
+  missing fields are left out instead of filled with "Company", "University"
+  and similar.
+- With no real experience and no real skills it raises
+  `InsufficientCVDataError` (`tools/resume_errors.py`). The same refusal comes
+  before any LLM call when there is no CV text either. Callers report it and
+  produce nothing: `main.py` prints it, `auto_apply` returns `cv_data_error`
+  without a package or application record, and `POST /api/resume/{fp}` and
+  `POST /api/apply/{fp}` answer 422 with the reason.
+- `frontend/js/components/jobDrawer.js`: removed the four hard-coded "Role
+  Requirements" and the "Competitive" salary shown when none was scraped.
+
 ## 2026-10-28 (d) — B10 wave: pdfplumber 0.11.9 clears both pdfminer.six advisories
 
 - `pdfplumber 0.11.4 → 0.11.9` (the only consumer pinning `pdfminer.six`).

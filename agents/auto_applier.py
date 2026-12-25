@@ -1010,6 +1010,7 @@ def auto_apply(job, mark_sheet=True, open_browser=True, use_playwright=False):
 
     # Step 1: Generate tailored resume
     print("\n📄 1. Generating tailored resume...")
+    from tools.resume_errors import InsufficientCVDataError
     try:
         from tools.resume_generator import generate_resume_for_job
         resume_path = generate_resume_for_job(job)
@@ -1018,6 +1019,14 @@ def auto_apply(job, mark_sheet=True, open_browser=True, use_playwright=False):
             print(f"   ✅ Resume: {resume_path}")
         else:
             print("   ⚠️ Resume generation failed")
+    except InsufficientCVDataError as e:
+        # Stop here: no package, and no application record, so the job is
+        # picked up again once the CV can be read.
+        print(f"   ❌ {e}")
+        result["status"] = "cv_data_error"
+        result["error"] = str(e)
+        _increment_daily_stat("errors")
+        return result
     except Exception as e:
         print(f"   ❌ Resume error: {e}")
 

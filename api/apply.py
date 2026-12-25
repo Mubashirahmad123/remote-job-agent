@@ -293,6 +293,7 @@ def _fill_review_claimed(
     """Generate, package, and fill — already under this request's own claim."""
     from agents.auto_applier import detect_ats_platform, generate_apply_package
     from api.apply_state import record_package
+    from tools.resume_errors import InsufficientCVDataError
 
     # Generate the final submit materials FIRST so the visible review form
     # carries exactly what a later submit would send (never blank placeholders
@@ -305,6 +306,9 @@ def _fill_review_claimed(
         _materials = _prepare_submit_materials(job)
         review_resume = _materials["resume_path"]
         review_cover = _materials["cover_letter_text"]
+    except InsufficientCVDataError:
+        # Not an outage to package around: the CV itself has nothing to say.
+        raise
     except Exception as error:
         review_resume = None
         review_cover = ""

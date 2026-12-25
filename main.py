@@ -61,6 +61,7 @@ def _get_crewai():
 # Your modules
 from agents.scrapper import scrape_all
 from agents.curator import curate
+from tools.resume_errors import InsufficientCVDataError
 from tools.sheet_writer import test_connection
 
 
@@ -444,6 +445,10 @@ def _generate_materials_for_job(job):
         resume_path = generate_resume_for_job(job)
         if resume_path:
             print(f"   ✅ Resume: {resume_path}")
+    except InsufficientCVDataError as e:
+        # A cover letter would have no more to go on than the resume had.
+        print(f"   ❌ {e}")
+        return
     except Exception as e:
         print(f"   ❌ Resume: {e}")
 
@@ -566,8 +571,11 @@ def run_test_tools():
     print("\n3. Testing resume generation...")
     if jobs:
         from tools.resume_generator import generate_resume_for_job
-        path = generate_resume_for_job(jobs[0], skip_existing=False)
-        print(f"   {'✅' if path else '❌'} Resume: {path}")
+        try:
+            path = generate_resume_for_job(jobs[0], skip_existing=False)
+            print(f"   {'✅' if path else '❌'} Resume: {path}")
+        except InsufficientCVDataError as e:
+            print(f"   ❌ Resume: {e}")
 
     print("\n4. Testing cover letter generation...")
     if jobs:
@@ -628,7 +636,11 @@ def run_resume_generation():
     )[:5]
 
     for job in scored:
-        path = generate_resume_for_job(job)
+        try:
+            path = generate_resume_for_job(job)
+        except InsufficientCVDataError as e:
+            print(f"   ❌ {job['job_title']} at {job['company']}: {e}")
+            continue
         status = "✅" if path else "❌"
         print(f"   {status} {job['job_title']} at {job['company']}")
 

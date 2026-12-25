@@ -338,3 +338,20 @@ def test_poll_completion_and_claim_release_use_one_sqlite_snapshot():
             thread.join(6)
             assert not thread.is_alive()
         conn.close()
+
+
+def test_late_refusal_keeps_its_reason(setup, monkeypatch):
+    """A refusal that lands after the HTTP wait must still say what to fix."""
+    from tools.resume_errors import InsufficientCVDataError
+
+    def refuse(job):
+        setup.gate.wait(5)
+        raise InsufficientCVDataError('no work experience or skills could be read')
+
+    monkeypatch.setattr(service, '_prepare_submit_materials', refuse)
+    run = setup.client.post('/api/apply/late-refusal', json={'mode': 'review'}).json()
+    assert run['status'] == 'review_pending'
+    setup.gate.set()
+    result = terminal(setup.client, run)
+    assert result['status'] == 'error'
+    assert 'no work experience or skills' in result['fill_error']
