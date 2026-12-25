@@ -60,6 +60,31 @@ test('a password the server rejects gets a readable message', async () => {
   dom.window.close();
 });
 
+test('sign-in opens the dashboard once a profile is saved, and setup before that', async () => {
+  const cases = [
+    [{ ok: true, json: async () => ({ data: { version: 1 } }) }, '/user-dashboard.html'],
+    [{ ok: true, json: async () => ({ data: null }) }, '/user-onboarding.html'],
+    [{ ok: false, json: async () => ({}) }, '/user-dashboard.html'],
+  ];
+  for (const [profile, expected] of cases) {
+    const html = await readFile(path.join(root, 'user-login.html'), 'utf8');
+    const script = await readFile(path.join(root, 'js', 'user-auth.js'), 'utf8');
+    const dom = new JSDOM(html, { url: 'https://app.example.test/user-login.html', runScripts: 'dangerously' });
+    const opened = [];
+    dom.window.openPage = (target) => opened.push(target);
+    dom.window.fetch = async (url) => (url.endsWith('/profile') ? profile : { ok: true, status: 200 });
+    // jsdom cannot navigate, so record the destination instead.
+    dom.window.eval(script.replaceAll('window.location.assign(', 'window.openPage('));
+    const form = dom.window.document.querySelector('[data-user-auth]');
+    form.elements.email.value = 'a@example.test';
+    form.elements.password.value = 'long-enough-password';
+    form.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+    await waitFor(() => opened.length === 1);
+    assert.deepEqual(opened, [expected]);
+    dom.window.close();
+  }
+});
+
 test('password reset request uses an anti-enumeration response', async () => {
   let request;
   const dom = await loadPage(

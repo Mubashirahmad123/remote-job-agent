@@ -18,7 +18,13 @@
         method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({email: email, password: password})
       });
       if (response.ok && mode === 'signup') { form.reset(); message('Check your email for the verification link, then return here to sign in.', 'success'); return; }
-      if (response.ok) { window.location.assign('/user-onboarding.html'); return; }
+      if (response.ok) {
+        // Only an account without a saved profile needs the setup page.
+        var profile = await fetch('/api/user/v1/profile', {credentials: 'same-origin'});
+        var needsSetup = profile.ok && !(await profile.json()).data;
+        window.location.assign(needsSetup ? '/user-onboarding.html' : '/user-dashboard.html');
+        return;
+      }
       if (response.status === 429) { message('Too many attempts. Please wait before trying again.'); return; }
       var body = {}; try { body = await response.json(); } catch (_) {}
       if (response.status === 422) { message('Enter a valid email address and your password, which has at least 12 characters.'); return; }
