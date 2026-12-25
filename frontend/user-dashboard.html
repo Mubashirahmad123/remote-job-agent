@@ -325,7 +325,9 @@
           <fieldset class="ud-switches">
             <legend>Automation</legend>
             <label><input type="checkbox" name="daily_scrape_enabled"> Search for new jobs once a day</label>
-            <label><input type="checkbox" name="include_unknown"> Also apply when eligibility is unknown</label>
+            <label><input type="checkbox" name="match_digest_enabled"> Email me new matches, at most once a day</label>
+            <p id="digestNote" hidden>This server cannot send email yet, so no match emails will arrive.</p>
+            <label><input type="checkbox" name="include_unknown"> Also use jobs with unknown eligibility, for applying and for emails</label>
             <label><input type="checkbox" name="auto_apply_enabled"> Apply automatically to matching jobs</label>
             <label id="authorizeRow" hidden><input type="checkbox" name="authorize_submission"> I allow this to send real applications in my name, with my active CV, the details and answers saved here and, if I added an AI key, a cover letter written by AI</label>
           </fieldset>

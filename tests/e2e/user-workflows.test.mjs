@@ -330,6 +330,70 @@ test('every control in the new sections has a name', async () => {
   page.close();
 });
 
+test('new-match emails can be switched on, and saving other settings leaves them alone', async () => {
+  const page = boot({ '/auto-apply': apply({ match_digest_enabled: false, email_ready: true }) });
+  const form = page.$('applyForm');
+  await waitFor(() => form.elements.daily_limit.value === '5');
+  assert.equal(form.elements.match_digest_enabled.checked, false);
+  assert.equal(page.$('digestNote').hidden, true);
+  submit(page, form);
+  await waitFor(() => writes(page).length === 1);
+  assert.equal('match_digest_enabled' in writes(page)[0].body, false, 'an unchanged switch is not sent');
+  await waitFor(() => page.$('applyFormStatus').textContent === 'Settings saved.');
+  form.elements.match_digest_enabled.click();
+  submit(page, form);
+  await waitFor(() => writes(page).length === 2);
+  assert.equal(writes(page)[1].body.match_digest_enabled, true);
+  page.close();
+});
+
+test('the email switch says when this server cannot send email', async () => {
+  const page = boot({ '/auto-apply': apply({ match_digest_enabled: true, email_ready: false }) });
+  await waitFor(() => page.$('digestNote').hidden === false);
+  assert.equal(page.$('applyForm').elements.match_digest_enabled.checked, true);
+  page.close();
+});
+
+function bootStop(search, response) {
+  const dom = new JSDOM(read('user-stop-emails.html'), {
+    url: `https://app.example.test/user-stop-emails.html${search}`, runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  const posts = [];
+  window.fetch = async (url, options) => { posts.push([options.method, url]); return response; };
+  window.eval(read('js/user-stop-emails.js'));
+  const $ = (id) => window.document.getElementById(id);
+  return { window, posts, $, close: () => window.close() };
+}
+
+test('the stop page waits for a click, then stops the emails', async () => {
+  const page = bootStop('?token=a%2Bb', { ok: true, status: 200 });
+  assert.equal(page.posts.length, 0, 'opening the link changes nothing');
+  assert.equal(page.window.location.search, '', 'the token leaves the address bar');
+  page.$('stopEmails').click();
+  await waitFor(() => page.$('stopStatus').dataset.kind === 'success');
+  assert.deepEqual(page.posts, [['POST', `${API}/match-digest/stop?token=a%2Bb`]]);
+  assert.equal(page.$('stopEmails').hidden, true);
+  page.close();
+});
+
+test('a bad stop link explains what to do, and a server error can be retried', async () => {
+  const missing = bootStop('', {});
+  assert.equal(missing.$('stopEmails').hidden, true);
+  assert.match(missing.$('stopStatus').textContent, /Sign in/);
+  missing.close();
+  const expired = bootStop('?token=x', { ok: false, status: 400 });
+  expired.$('stopEmails').click();
+  await waitFor(() => /Sign in/.test(expired.$('stopStatus').textContent));
+  expired.close();
+  const down = bootStop('?token=x', { ok: false, status: 503 });
+  down.$('stopEmails').click();
+  await waitFor(() => /Try again/.test(down.$('stopStatus').textContent));
+  assert.equal(down.$('stopEmails').disabled, false);
+  assert.equal(down.$('stopEmails').hidden, false);
+  down.close();
+});
+
 async function bootSettings(answer) {
   const dom = new JSDOM(read('user-settings.html'), {
     url: 'https://app.example.test/user-settings.html', runScripts: 'outside-only',

@@ -266,7 +266,8 @@
     var form = byId('applyForm').elements;
     Object.keys(data.applicant).forEach(function (name) { if (form[name]) form[name].value = data.applicant[name]; });
     ['daily_limit', 'min_fit_score'].forEach(function (name) { form[name].value = data[name]; });
-    ['daily_scrape_enabled', 'include_unknown', 'auto_apply_enabled'].forEach(function (name) { form[name].checked = data[name]; });
+    ['daily_scrape_enabled', 'include_unknown', 'auto_apply_enabled', 'match_digest_enabled'].forEach(function (name) { form[name].checked = Boolean(data[name]); });
+    byId('digestNote').hidden = data.email_ready !== false;
     form.company_boards.value = data.company_boards.join('\n');
     syncConsent();
   }
@@ -434,6 +435,8 @@
       auto_apply_enabled: form.auto_apply_enabled.checked,
       daily_scrape_enabled: form.daily_scrape_enabled.checked,
       include_unknown: form.include_unknown.checked,
+      // Sent only when changed: the user may have stopped the emails from their inbox.
+      match_digest_enabled: form.match_digest_enabled.checked === Boolean(settings.match_digest_enabled) ? undefined : form.match_digest_enabled.checked,
       daily_limit: Number(form.daily_limit.value),
       min_fit_score: Number(form.min_fit_score.value),
       applicant: applicant,

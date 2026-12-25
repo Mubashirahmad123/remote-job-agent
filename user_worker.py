@@ -23,6 +23,7 @@ from api.user_product import cv_files
 from api.user_product.apply_service import automation, queue_matches, run_next_attempt
 from api.user_product.database import UserDatabase
 from api.user_product.email_outbox import deliver_lifecycle_email_outbox
+from api.user_product.match_digest import deliver_match_digest
 from api.user_product.models import Workspace, WorkspaceScrapeRun, utc_now
 from api.user_product.scrape_service import (
     create_scrape_run, execute_user_scrape, fail_stale_runs, latest_profile, workspace_adapters,
@@ -74,6 +75,7 @@ async def run_once(database: UserDatabase, *, sender=None, custody=None,
             await deliver_lifecycle_email_outbox(
                 database, sender, workspace_id=workspace_id, max_messages=3
             )
+            await deliver_match_digest(database, sender, workspace_id=workspace_id)
 
     async def apply(workspace_id: str) -> None:
         if not server_enabled():

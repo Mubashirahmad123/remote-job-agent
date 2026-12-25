@@ -27,7 +27,8 @@ from api.user_product.models import Account, AccountToken, UserSession, Workspac
 T = TypeVar("T")
 VERIFY_EMAIL = "verify_email"
 RESET_PASSWORD = "reset_password"
-_TOKEN_PURPOSES = frozenset({VERIFY_EMAIL, RESET_PASSWORD})
+STOP_MATCH_DIGEST = "stop_match_digest"
+_TOKEN_PURPOSES = frozenset({VERIFY_EMAIL, RESET_PASSWORD, STOP_MATCH_DIGEST})
 _hasher = PasswordHasher(type=Type.ID)
 _DECOY_PASSWORD_HASH = _hasher.hash("not-a-user-product-password")
 
