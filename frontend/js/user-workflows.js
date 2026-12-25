@@ -345,6 +345,7 @@
   var LETTERS = {
     ready: 'Read every line and correct anything that is not true. ',
     preparing: 'Your letter is not written yet. Check again in a minute, or write your own. ',
+    paused: 'No letter is being written while applications are paused. Write your own, or send none. ',
     failed: 'The letter could not be written. Write your own, or send none. ',
     no_key: 'No letter was written because you have no AI key. Add one in Settings, or write your own. ',
     no_evaluation: 'No letter was written because this job has not been evaluated. Write your own, or send none. '

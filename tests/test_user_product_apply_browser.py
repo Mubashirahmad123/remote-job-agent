@@ -49,7 +49,8 @@ def run(tmp_path, monkeypatch):
     monkeypatch.setattr(apply_browser, "_final_url", lambda url: url)
     monkeypatch.setattr(apply_browser, "assert_navigable_url", lambda *a, **k: None)
 
-    def attempt(extra="", after=CONFIRM, answers=None, allow=True, status=200, url=URL, written=None):
+    def attempt(extra="", after=CONFIRM, answers=None, allow=True, status=200, url=URL, written=None,
+                cover_letter="Dear team"):
         log = {"clicks": 0, "sent": [], "elsewhere": []}
 
         def answer(route):
@@ -68,7 +69,7 @@ def run(tmp_path, monkeypatch):
 
         result = submit_application(
             url, applicant=APPLICANT, answers=answers or {}, cv_path=cv,
-            cover_letter="Dear team", before_click=before_click, written=written,
+            cover_letter=cover_letter, before_click=before_click, written=written,
             prepare_context=lambda context: context.route("**/*", answer),
         )
         return result, log
@@ -289,3 +290,28 @@ def test_what_was_written_on_the_form_is_reported(run):
     assert written["answers"] == {"Notice period?*": "30 days"}
     assert APPLICANT["email"] in written["applicant"].values()
     assert "secret" not in str(written)
+
+
+LETTER_FIELD = '<label for="c">Cover letter*</label><textarea id="c" required></textarea>'
+
+
+def test_the_letter_wins_over_an_old_saved_cover_letter_answer(run):
+    written = {}
+    result, log = run(LETTER_FIELD, answers={"cover letter": "Old letter"}, written=written)
+    assert result.status == "submitted"
+    assert "Dear team" in log["sent"][0] and "Old letter" not in log["sent"][0]
+    assert written["cover_letter"] == "Dear team" and written["answers"] == {}
+
+
+def test_a_cover_letter_answer_still_counts_without_a_letter(run):
+    result, log = run(LETTER_FIELD, answers={"cover letter": "Given for this form"}, cover_letter="")
+    assert result.status == "submitted" and "Given for this form" in log["sent"][0]
+
+
+def test_a_yes_no_question_about_a_cover_letter_takes_the_answer_not_the_letter(run):
+    field = ('<label for="q">Will you send a cover letter?*</label>'
+             '<select id="q" required><option></option><option>Yes</option><option>No</option></select>')
+    written = {}
+    result, _ = run(field, answers={"will you send a cover letter": "Yes"}, written=written)
+    assert result.status == "submitted"
+    assert written["answers"] == {"Will you send a cover letter?*": "Yes"} and written["cover_letter"] == ""

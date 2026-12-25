@@ -45,6 +45,7 @@ _CONFIRM_SECONDS = 25
 # Often enforced only after submit, so an unanswered one is always asked.
 _CONSENT = re.compile(r"\b(consent|agree|privacy|terms|acknowledge|certify)\b", re.I)
 _COVER = re.compile(r"cover letter", re.I)
+_LETTER_TYPES = ("text", "textarea")  # a "Yes/No" question about a letter is not one
 _RESUME = re.compile(r"resume|résumé|\bcv\b", re.I)
 
 _FIELDS_JS = r"""() => {
@@ -118,6 +119,11 @@ def question_key(label: str) -> str:
     """Normalise a label so one saved answer works on every form that asks it."""
     text = re.sub(r"[*\u2731]|\((optional|required)\)", " ", label[:300], flags=re.I)
     return re.sub(r"\s+", " ", text).strip(" :?").casefold()
+
+
+def asks_for_letter(label: str, kind: str = "textarea") -> bool:
+    """Whether this is a field to write the cover letter itself in."""
+    return kind in _LETTER_TYPES and bool(_COVER.search(label))
 
 
 class _Stop(Exception):
@@ -210,12 +216,12 @@ def _fill_form(page, *, applicant, answers, cv_path: Path, cover_letter: str, wr
         questions.setdefault(question_key(label), {"label": label[:300], "type": kind, "options": options[:60]})
 
     def took(label: str, value: str) -> None:
-        if answers.get(question_key(label)):
+        if cover_letter and value == cover_letter and _COVER.search(label):
+            written["cover_letter"] = value
+        elif answers.get(question_key(label)):
             written["answers"][label[:300]] = value
         elif _detail(label, applicant):
             written["applicant"][label[:300]] = value
-        else:
-            written["cover_letter"] = value
 
     groups: dict[str, list[dict[str, Any]]] = {}
     filled: list[tuple[Any, str]] = []
@@ -224,7 +230,9 @@ def _fill_form(page, *, applicant, answers, cv_path: Path, cover_letter: str, wr
             groups.setdefault(item["name"] or item["id"], []).append(item)
             continue
         label = item["label"]
-        value = answers.get(question_key(label)) or _detail(label, applicant)
+        # This job's own letter comes before an answer saved from another form.
+        letter = cover_letter if asks_for_letter(label, "" if item["combobox"] else item["type"]) else ""
+        value = letter or answers.get(question_key(label)) or _detail(label, applicant)
         if not value and _COVER.search(label):
             value = cover_letter
         if not value:

@@ -37,8 +37,8 @@ def downgrade() -> None:
     for table in ("workspace_automation", "apply_attempts"):
         op.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
     op.execute(
-        "UPDATE apply_attempts SET status = 'cancelled', reason_code = 'cancelled' "
-        "WHERE status = 'awaiting_review' OR (status = 'queued' AND approved_at IS NOT NULL)"
+        "UPDATE apply_attempts SET status = 'cancelled', reason_code = 'cancelled', lease_expires_at = NULL "
+        "WHERE status = 'awaiting_review' OR (status IN ('queued', 'running') AND approved_at IS NOT NULL)"
     )
     op.execute("UPDATE workspace_automation SET auto_apply_enabled = false WHERE review_before_send")
     for table in ("workspace_automation", "apply_attempts"):

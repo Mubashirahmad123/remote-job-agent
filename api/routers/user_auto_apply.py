@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
-from api.user_product.apply_browser import question_key
+from api.user_product.apply_browser import asks_for_letter, question_key
 from api.user_product import apply_service
 from api.user_product.apply_service import (
     active_cv, applied_postings, automation, awaiting_review, letter_state, missing_details, missing_setup,
@@ -218,6 +218,11 @@ async def _owned(session, identity: SessionIdentity, attempt_id: str) -> ApplyAt
     return record
 
 
+def _without_letters(answers: dict[str, str]) -> dict[str, str]:
+    """Drop saved cover-letter answers: a review has its own letter, or none on purpose."""
+    return {key: text for key, text in answers.items() if not asks_for_letter(key)}
+
+
 @router.get("/attempts/{attempt_id}/review")
 async def review_attempt(
     attempt_id: str,
@@ -234,6 +239,9 @@ async def review_attempt(
         match, letter = await review_material(session, identity.workspace_id, job.id)
         # An earlier approval that came back keeps the letter as the user edited it.
         letter = json.loads(record.approved_json).get("cover_letter", letter)
+        state = await letter_state(session, identity.workspace_id, record, match, letter)
+        if state == "preparing" and not (server_enabled() and settings.auto_apply_enabled):
+            state = "paused"  # the worker writes nothing until applications run again
         return {"data": {
             **_attempt(record, job),
             "eligibility": match.eligibility if match else None,
@@ -242,13 +250,10 @@ async def review_attempt(
             "fit_reasons": json.loads(match.fit_reasons_json) if match else [],
             "cv": {"id": cv.id, "filename": cv.filename} if cv else None,
             "applicant": json.loads(settings.applicant_json),
-            "answers": json.loads(settings.answers_json),
+            "answers": _without_letters(json.loads(settings.answers_json)),
             "cover_letter": letter,
             # ``warnings`` is where checks of the letter's text belong; none exist yet.
-            "letter": {
-                "state": await letter_state(session, identity.workspace_id, record, match, letter),
-                "warnings": [],
-            },
+            "letter": {"state": state, "warnings": []},
         }}
 
 
@@ -285,7 +290,9 @@ async def approve_attempt(
         record.approved_json = json.dumps({
             "cv_id": cv.id, "cv_name": cv.filename, "cover_letter": body.cover_letter.strip(),
             "applicant": applicant,
-            "answers": {question_key(k): v.strip() for k, v in body.answers.items() if v.strip()},
+            "answers": _without_letters(
+                {question_key(k): v.strip() for k, v in body.answers.items() if v.strip()}
+            ),
         })
         record.approved_at = utc_now()
         record.status, record.reason_code = "queued", None
@@ -340,11 +347,16 @@ async def answer_and_retry(
         settings = await automation(session, identity.workspace_id)
         new = {question_key(label): text.strip() for label, text in body.answers.items() if text.strip()}
         settings.answers_json = json.dumps(json.loads(settings.answers_json) | new)
+        # What the user has just given belongs to this application, approved or not.
+        # A letter written into the form's own letter field becomes its letter.
+        kinds = {question_key(item["label"]): item["type"] for item in json.loads(record.questions_json)}
+        letters = [key for key in new if asks_for_letter(key, kinds.get(key, ""))]
+        own = json.loads(record.approved_json)
+        if letters:
+            own["cover_letter"] = new[letters[0]]
         if record.approved_at is not None:
-            # The user has just given these answers, so they join the approved version.
-            approved = json.loads(record.approved_json)
-            approved["answers"] |= new
-            record.approved_json = json.dumps(approved)
+            own["answers"] |= {key: text for key, text in new.items() if key not in letters}
+        record.approved_json = json.dumps(own)
         review = settings.review_before_send and record.approved_at is None
         record.status, record.reason_code = "awaiting_review" if review else "queued", None
         record.questions_json, record.tries, record.claim_id = "[]", 0, None

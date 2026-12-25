@@ -194,6 +194,14 @@ test('a missing letter is explained, and warnings come before approval', async (
   page.close();
 });
 
+test('a paused review does not promise a letter', async () => {
+  const page = await openReview({ cover_letter: '', letter: { state: 'paused', warnings: [] } });
+  assert.match(page.$('reviewList').textContent, /applications are paused/);
+  assert.doesNotMatch(page.$('reviewList').textContent, /in a minute/);
+  assert.equal(named(page, 'reviewList', 'Check again'), undefined);
+  page.close();
+});
+
 test('skipping asks first and is sent as skip', async () => {
   const page = await openReview();
   page.window.confirm = () => false;

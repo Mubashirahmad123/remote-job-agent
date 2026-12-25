@@ -3,15 +3,23 @@
 import asyncio
 import contextlib
 import os
+import subprocess
+import sys
 import types
+import uuid
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import delete, select
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
 import user_worker
 from api.routers import user_auto_apply
 from api.user_product import apply_service, llm
+from api.user_product.account_data import delete_account
 from api.user_product.accounts import create_account_workspace
 from api.user_product.apply_browser import ApplyResult
 from api.user_product.auth import SessionIdentity
@@ -19,6 +27,9 @@ from api.user_product.database import UserDatabase
 from api.user_product.models import (
     ApplyAttempt, MaterialRecord, UserCV, utc_now,
 )
+from api.user_product.profiles import WorkspaceProfileRepository
+from api.user_product.records import WorkspaceRecordsRepository
+from api.user_product.schemas import ApproveApplicationRequest
 from tests.test_user_product_automation_api import (  # noqa: F401 (world is a fixture)
     APPLICANT, AUTO, CV_EXTRA, GOOD_URL, _attempts, world,
 )
@@ -445,6 +456,68 @@ def test_two_workers_do_not_write_the_same_letter(world, writer, monkeypatch):
     assert writer.calls == 1
 
 
+@pytest.mark.parametrize("letter", ["My own words", ""])
+def test_an_old_saved_cover_letter_is_never_part_of_an_approval(world, letter):
+    attempt = _await_review(world)
+    saved = {"Cover letter*": "Old letter", "Notice": "30 days"}
+    world.clients["a"].put(f"{AUTO}/answers", json={"answers": saved})
+    assert _review(world, attempt).json()["data"]["answers"] == {"notice": "30 days"}
+    assert _approve(world, attempt, cover_letter=letter, answers=saved).status_code == 202
+    outcome, calls = world.work()
+    assert outcome == "submitted"
+    assert calls[0]["cover_letter"] == letter and calls[0]["answers"] == {"notice": "30 days"}
+
+
+COVER_QUESTION = {"label": "Cover letter*", "type": "textarea", "options": []}
+
+
+@pytest.mark.parametrize("letter", ["My own words", ""])
+def test_a_letter_given_when_the_form_asks_is_used_for_that_application(world, letter):
+    attempt = _await_review(world)
+    assert _approve(world, attempt, cover_letter=letter).status_code == 202
+    world.work(ApplyResult("needs_user", "questions", [COVER_QUESTION]), click=False)
+    assert world.clients["a"].post(
+        _path(attempt, "retry"), json={"answers": {"Cover letter*": "Asked for"}}).status_code == 202
+    outcome, calls = world.work()
+    assert outcome == "submitted" and calls[0]["cover_letter"] == "Asked for"
+
+
+def test_a_yes_no_answer_about_a_letter_does_not_become_the_letter(world):
+    attempt = _await_review(world)
+    assert _approve(world, attempt).status_code == 202
+    question = {"label": "Will you send a cover letter?", "type": "select", "options": ["Yes", "No"]}
+    world.work(ApplyResult("needs_user", "questions", [question]), click=False)
+    world.clients["a"].post(_path(attempt, "retry"), json={"answers": {question["label"]: "Yes"}})
+    calls = world.work()[1]
+    assert calls[0]["cover_letter"] == "Dear Acme"
+    assert calls[0]["answers"] == {"will you send a cover letter": "Yes"}
+
+
+def test_a_letter_given_before_review_was_switched_on_is_shown_in_the_review(world):
+    world.add_job()
+    world.enable()
+    world.work(ApplyResult("needs_user", "questions", [COVER_QUESTION]), click=False)
+    world.enable(review_before_send=True)
+    attempt = _attempts(world)[0]
+    world.clients["a"].post(_path(attempt, "retry"), json={"answers": {"Cover letter*": "Asked for"}})
+    assert _review(world, attempt).json()["data"]["cover_letter"] == "Asked for"
+
+
+@pytest.mark.parametrize("paused_by", ["user", "server"])
+def test_no_letter_is_written_or_promised_while_applications_are_paused(world, writer, monkeypatch, paused_by):
+    world.add_job()
+    world.enable(review_before_send=True)
+    _key(world)
+    _run(world, apply_service.queue_matches)
+    if paused_by == "user":
+        world.enable(auto_apply_enabled=False)
+    else:
+        monkeypatch.setenv("USER_AUTO_APPLY_ENABLED", "false")
+    _worker_turn(world)
+    assert writer.calls == 0
+    assert _review(world, _attempts(world)[0]).json()["data"]["letter"]["state"] == "paused"
+
+
 # ---- the record -----------------------------------------------------------
 
 @pytest.mark.parametrize("review", [False, True])
@@ -503,19 +576,42 @@ def test_another_workspace_gets_404_and_writes_need_csrf(world):
     assert world.clients["a"].post(_path(attempt, "skip")).status_code == 403
 
 
-@pytest.mark.skipif(not ADMIN_URL, reason="USER_PRODUCT_TEST_ADMIN_URL is not configured")
+# ---- PostgreSQL -----------------------------------------------------------
+
+needs_postgres = pytest.mark.skipif(not ADMIN_URL, reason="USER_PRODUCT_TEST_ADMIN_URL is not configured")
+
+
+async def _as_admin(*statements, database=None):
+    """Run statements one by one, outside a transaction; return the last rows."""
+    engine = create_async_engine(
+        make_url(ADMIN_URL).set(database=database) if database else ADMIN_URL,
+        isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            for statement in statements:
+                result = await connection.exec_driver_sql(statement)
+            return list(result) if result.returns_rows else []
+    finally:
+        await engine.dispose()
+
+
+@needs_postgres
 def test_two_approvals_at_once_queue_one_application():
-    """SQLite cannot run these side by side, so this needs PostgreSQL."""
-    from api.user_product.profiles import WorkspaceProfileRepository
-    from api.user_product.records import WorkspaceRecordsRepository
-    from api.user_product.schemas import ApproveApplicationRequest
+    """SQLite cannot run these side by side. The app's own kind of login is used."""
+    role, secret = f"up_race_{uuid.uuid4().hex}", uuid.uuid4().hex
 
     async def scenario():
-        database = UserDatabase(ADMIN_URL)
+        await _as_admin(
+            f"CREATE ROLE {role} LOGIN PASSWORD '{secret}' NOSUPERUSER NOBYPASSRLS",
+            f"GRANT USAGE ON SCHEMA public TO {role}",
+            f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role}")
+        database = UserDatabase(make_url(ADMIN_URL).set(
+            username=role, password=secret).render_as_string(hide_password=False))
+        account = workspace = None
         try:
             async with database.transaction() as session:
                 account, workspace = await create_account_workspace(
-                    session, email=f"race-{os.getpid()}-{utc_now().timestamp()}@example.test", password_hash="x")
+                    session, email=f"{role}@example.test", password_hash="x")
             space = workspace.id
             async with database.transaction(space) as session:
                 profile = await WorkspaceProfileRepository(session, space).create_version({"profession": "software_it"})
@@ -540,10 +636,55 @@ def test_two_approvals_at_once_queue_one_application():
             ), return_exceptions=True)
             refused = [item for item in results if isinstance(item, HTTPException)]
             assert len(refused) == 3 and {item.status_code for item in refused} == {409}
-            from api.user_product.account_data import delete_account
-
-            async with database.transaction(space) as session:
-                await delete_account(session, account_id=account.id, workspace_id=space)
         finally:
-            await database.dispose()
+            try:
+                if workspace is not None:
+                    async with database.transaction(workspace.id) as session:
+                        await delete_account(session, account_id=account.id, workspace_id=workspace.id)
+            finally:
+                await database.dispose()
+                await _as_admin(f"DROP OWNED BY {role}", f"DROP ROLE {role}")
     asyncio.run(scenario())
+
+
+@needs_postgres
+def test_downgrade_never_sends_what_was_waiting_or_approved():
+    """The older code ignores approvals, so unsent ones are stopped. Uses its own database."""
+    name = f"up_downgrade_{uuid.uuid4().hex}"
+    url = make_url(ADMIN_URL).set(database=name).render_as_string(hide_password=False)
+
+    def alembic(*arguments):
+        done = subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", "alembic-user.ini", *arguments],
+            cwd=Path(__file__).resolve().parents[1], env={**os.environ, "USER_DATABASE_URL": url},
+            capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+
+    asyncio.run(_as_admin(f"CREATE DATABASE {name}"))
+    try:
+        alembic("upgrade", "0013_review_before_send")
+        rows = [("awaiting_review", "null"), ("queued", "now()"), ("running", "now()"), ("submitting", "now()"),
+                ("submitted", "now()"), ("queued", "null")]
+        asyncio.run(_as_admin(
+            "INSERT INTO user_accounts(id, email, password_hash) VALUES ('x', 'x@example.test', 'x')",
+            "INSERT INTO workspaces(id, account_id) VALUES ('w', 'x')",
+            "INSERT INTO workspace_automation(workspace_id, auto_apply_enabled, review_before_send) "
+            "VALUES ('w', true, true)",
+            *(statement for n, (status, approved) in enumerate(rows) for statement in (
+                "INSERT INTO job_observations(id, workspace_id, title, company, facts_json) "
+                f"VALUES ('{n}', 'w', 't', 'c', '{{}}')",
+                "INSERT INTO apply_attempts(id, workspace_id, job_id, posting_key, status, approved_at) "
+                f"VALUES ('{n}', 'w', '{n}', '{n}', '{status}', {approved})")),
+            database=name))
+        alembic("downgrade", "-1")
+        left = asyncio.run(_as_admin("SELECT status FROM apply_attempts ORDER BY id", database=name))
+        assert [row[0] for row in left] == [
+            "cancelled", "cancelled", "cancelled", "submitting", "submitted", "queued"]
+        assert asyncio.run(_as_admin(
+            "SELECT auto_apply_enabled FROM workspace_automation", database=name))[0][0] is False
+        assert all(row[0] for row in asyncio.run(_as_admin(
+            "SELECT relforcerowsecurity FROM pg_class WHERE relname IN ('apply_attempts', 'workspace_automation')",
+            database=name)))
+        alembic("upgrade", "0013_review_before_send")
+    finally:
+        asyncio.run(_as_admin(f"DROP DATABASE {name} WITH (FORCE)"))

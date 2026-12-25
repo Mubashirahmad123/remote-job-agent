@@ -249,13 +249,13 @@ async def prepare_review(database: UserDatabase, custody: SecretCustody | None, 
     """Write at most one missing letter, so the user reads it before approving.
 
     While an attempt awaits review, ``tries`` and the lease belong to its letter.
-    The transaction ends before the AI call.
+    The transaction ends before the AI call. The caller checks the server switch.
     """
     if custody is None:
         return
     async with database.transaction(workspace_id) as session:
         cv = await active_cv(session, workspace_id)
-        if cv is None:
+        if cv is None or not (await automation(session, workspace_id)).auto_apply_enabled:
             return
         attempts = await session.scalars(
             select(ApplyAttempt)
@@ -433,6 +433,8 @@ async def _claim(database: UserDatabase, workspace_id: str) -> dict[str, Any] | 
             cv = await owned_cv(session, workspace_id, approved["cv_id"])
         else:
             applicant, answers = json.loads(settings.applicant_json), json.loads(settings.answers_json)
+            # A letter the user wrote for this very application comes first.
+            letter = json.loads(attempt.approved_json).get("cover_letter") or letter
             cv = await active_cv(session, workspace_id)
             if await missing_setup(session, workspace_id, applicant):
                 attempt.status, attempt.reason_code = "needs_user", "setup_incomplete"
