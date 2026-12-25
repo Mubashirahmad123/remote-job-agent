@@ -216,6 +216,66 @@ class ProviderSecretRequest(BaseModel):
     secret: str = Field(min_length=8, max_length=1024)
 
 
+class ApplicantDetails(BaseModel):
+    """What the user wants written on application forms."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    first_name: str = Field(default="", max_length=100)
+    last_name: str = Field(default="", max_length=100)
+    email: str = Field(default="", max_length=320)
+    phone: str = Field(default="", max_length=40)
+    location: str = Field(default="", max_length=120)
+    country: str = Field(default="", max_length=100)
+    linkedin: str = Field(default="", max_length=300)
+    github: str = Field(default="", max_length=300)
+    website: str = Field(default="", max_length=300)
+
+
+class AutomationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    auto_apply_enabled: bool
+    daily_scrape_enabled: bool
+    include_unknown: bool = False
+    daily_limit: int = Field(default=5, ge=1, le=25)
+    min_fit_score: int = Field(default=70, ge=0, le=100)
+    applicant: ApplicantDetails
+    company_boards: list[str] = Field(default_factory=list, max_length=20)
+    # Required to switch Auto-Apply on: it sends real applications.
+    authorize_submission: bool = False
+
+    @field_validator("company_boards")
+    @classmethod
+    def normalize_boards(cls, value: list[str]) -> list[str]:
+        from api.user_product.ats import parse_company_board
+
+        return list(dict.fromkeys(parse_company_board(item) for item in value if item.strip()))
+
+
+class ApplyAnswersRequest(BaseModel):
+    """Answers keyed by the question label shown to the user."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answers: dict[str, str] = Field(max_length=300)
+
+    @field_validator("answers")
+    @classmethod
+    def bounded(cls, value: dict[str, str]) -> dict[str, str]:
+        if any(not key.strip() or len(key) > 300 or len(text) > 5000 for key, text in value.items()):
+            raise ValueError("each answer needs a question and at most 5000 characters")
+        return value
+
+
+class TrackerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    stage: str = Field(pattern="^(saved|applied|interview|offer|rejected|withdrawn)$")
+    # None leaves existing notes alone when only the stage changes.
+    notes: str | None = Field(default=None, max_length=5000)
+
+
 class CvUploadOut(BaseModel):
     """POST /api/user/v1/cv/upload response — exactly what the server did with the file."""
 
@@ -240,4 +300,5 @@ class UserCVOut(BaseModel):
     tags: list[str]
     status: str
     parse_error: str | None
+    is_active: bool
     created_at: str

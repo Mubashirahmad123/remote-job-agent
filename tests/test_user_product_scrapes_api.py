@@ -129,7 +129,7 @@ def test_scrape_runs_are_profile_driven_persisted_and_workspace_scoped(tmp_path)
         assert scrape_a["saved_jobs"] == 1
         assert scrape_a["evaluation_run_id"]
         assert all(item["status"] == "completed" for item in scrape_a["source_results"])
-        assert scrape_a["events"][0]["message"].startswith("Manual scrape started")
+        assert scrape_a["events"][0]["message"].startswith("Scrape started")
         assert any(event["source"] == "remoteok" for event in scrape_a["events"])
         assert scrape_a["events"][-1]["message"].startswith("Scrape finished")
 

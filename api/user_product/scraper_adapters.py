@@ -58,8 +58,10 @@ class ScrapeSourceError(RuntimeError):
         self.code = code
 
 
-def _read_json(url: str, *, params: dict[str, str] | None = None) -> Any:
-    payload = _read_response(url, "application/json", params=params)
+def _read_json(
+    url: str, *, params: dict[str, str] | None = None, max_bytes: int = MAX_RESPONSE_BYTES
+) -> Any:
+    payload = _read_response(url, "application/json", params=params, max_bytes=max_bytes)
     try:
         return json.loads(payload)
     except (json.JSONDecodeError, UnicodeDecodeError, TypeError) as exc:
@@ -71,6 +73,7 @@ def _read_response(
     accept: str,
     *,
     params: dict[str, str] | None = None,
+    max_bytes: int = MAX_RESPONSE_BYTES,
 ) -> bytes:
     try:
         with requests.get(
@@ -88,7 +91,7 @@ def _read_response(
             payload = bytearray()
             for chunk in response.iter_content(chunk_size=65536):
                 payload.extend(chunk)
-                if len(payload) > MAX_RESPONSE_BYTES:
+                if len(payload) > max_bytes:
                     raise ScrapeSourceError("response_too_large")
     except ScrapeSourceError:
         raise
@@ -113,8 +116,12 @@ def _strings(value: Any, limit: int = 30) -> list[str]:
 def _job_url(value: Any, base_url: str) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
-    candidate = urljoin(base_url, value.strip())
-    parsed = urlsplit(candidate)
+    try:
+        candidate = urljoin(base_url, value.strip())
+        parsed = urlsplit(candidate)
+        parsed.port  # raises on a nonsense port
+    except ValueError:
+        return None
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         return None
     return candidate[:2048]

@@ -214,3 +214,41 @@ html { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
   .ud-nav-link:active, .ud-primary:active, .ud-mobile-nav:active, .ud-summary button:active { transform: none; }
 }
+/* CV studio, Auto-Apply and tracker */
+.ud-inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .8rem; max-width: 56rem; }
+.ud-inline-form .ua-field { flex: 1 1 14rem; min-width: 0; margin: 0; }
+.ud-inline-form .ud-primary { min-height: 3.25rem; }
+.ud-rows { display: grid; margin: 0; padding: 0; border-top: 1px solid var(--ua-line); list-style: none; }
+.ud-rows:empty { border-top: 0; }
+.ud-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem 1rem; padding: .9rem .2rem; border-bottom: 1px solid var(--ua-line); }
+.ud-row-main { min-width: 0; overflow-wrap: anywhere; }
+.ud-row-main strong { font-size: .92rem; }
+.ud-row-main a { color: var(--ua-spruce); text-underline-offset: .2em; }
+.ud-row .ud-badge { text-transform: none; }
+.ud-row-main p { margin: .25rem 0 0; color: var(--ua-muted); font-size: .82rem; line-height: 1.45; }
+.ud-row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; }
+.ud-row-actions select, .ud-row textarea { min-height: 2.75rem; padding: .5rem .7rem; border: 1px solid var(--ua-line); border-radius: .4rem; background: var(--ua-field); color: var(--ua-ink); font: inherit; font-size: 1rem; }
+.ud-row textarea { width: 100%; }
+.ud-row-wide { grid-column: 1 / -1; }
+.ud-row-wide .ud-primary { margin-top: .4rem; }
+.ud-text-button { min-height: 2.75rem; padding: .4rem .5rem; border: 0; background: transparent; color: var(--ua-spruce); font: inherit; font-size: .86rem; font-weight: 700; cursor: pointer; }
+.ud-text-button[data-tone="danger"] { color: var(--ua-alert); }
+.ud-text-button:focus-visible, .ud-row select:focus-visible, .ud-row textarea:focus-visible, .ud-switches input:focus-visible { outline: 3px solid var(--ua-focus); outline-offset: 2px; }
+.ud-questions { padding: .2rem 0 .4rem .9rem; border-left: 3px solid var(--ua-state-warning); }
+.ud-questions fieldset { margin: .7rem 0; padding: 0; border: 0; }
+.ud-questions legend { margin-bottom: .3rem; font-size: .86rem; font-weight: 650; }
+.ud-questions fieldset label, .ud-switches label { display: flex; align-items: flex-start; gap: .6rem; min-height: 2.75rem; padding: .55rem 0; font-size: .9rem; line-height: 1.4; }
+.ud-questions .ua-field textarea { width: 100%; }
+#answersList textarea { width: 100%; min-height: 3.25rem; padding: .78rem .9rem; border: 1px solid var(--ua-line); border-radius: .55rem; background: var(--ua-field); color: var(--ua-ink); font: inherit; font-size: 1rem; resize: vertical; }
+#answersList textarea:focus-visible { outline: 3px solid var(--ua-focus); outline-offset: 2px; }
+.ud-switches { margin: 1rem 0 0; padding: 0; border: 0; }
+.ud-switches legend { margin: 0; padding: 0; color: var(--ua-ink); font-size: .86rem; font-weight: 650; }
+.ud-switches input, .ud-questions input[type="radio"], .ud-questions input[type="checkbox"] { flex: 0 0 auto; width: 1.15rem; height: 1.15rem; margin: .1rem 0 0; accent-color: var(--ua-spruce); }
+.ud-switches label[hidden] { display: none; }
+.ud-draft { margin: 0; padding: .3rem .2rem 1rem; }
+.ud-draft pre { max-width: 75ch; margin: 0 0 .6rem; font: inherit; font-size: .9rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .ud-row { grid-template-columns: minmax(0, 1fr); }
+  .ud-row-actions { justify-content: flex-start; }
+  .ud-inline-form .ud-primary { width: 100%; }
+}

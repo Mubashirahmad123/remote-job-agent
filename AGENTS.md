@@ -20,6 +20,28 @@
   `remote_job_core.paths.PROJECT_ROOT`, not `Path(__file__).parents[n]`. The
   package needs no install; importing `tools` puts it on `sys.path`.
 
+## Code Graph (graphify)
+
+`graphify-out/` holds a map of this codebase. It is generated and gitignored, so
+each checkout builds its own:
+
+- `graphify-out/graph.html` — open in a browser to explore the map.
+- `graphify-out/GRAPH_REPORT.md` — readable summary: main modules and links.
+- `graphify-out/graph.json` — the data the commands below read.
+
+**Update it whenever code changes**: after finishing a code change, and after a
+merge, pull or branch switch. It reads code only, needs no API key, and takes
+under a minute:
+
+```bash
+graphify update .
+graphify callers <function>    # check what a change affects before making it
+```
+
+If `graphify` is not on PATH, use the interpreter recorded by the first build:
+`"$(cat graphify-out/.graphify_python)" -m graphify update .` (Git Bash). If
+`graphify-out/` does not exist yet, build it with the `graphify` skill.
+
 ## Build, Test, and Development Commands
 
 ```bash

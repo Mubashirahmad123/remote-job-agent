@@ -5,6 +5,13 @@ agent's SQLite files. Run `alembic -c alembic-user.ini upgrade head` with the
 privileged migration role; the application role must not own tables or bypass
 row-level security.
 
+For a local database run `python setup_user_db.py`. It asks for the PostgreSQL
+admin password, creates the database, applies the migrations, creates the
+restricted application role and writes `USER_DATABASE_URL` to `.env`. The admin
+password is not saved. Add `--create-user` to also create a login that needs no
+email confirmation. Run it again after pulling a new migration, then restart
+the API and the worker.
+
 The first migration establishes the ownership root and enables RLS for the
 first tenant-owned table. Request transactions set `app.workspace_id` with
 PostgreSQL `SET LOCAL` through `api.user_product.database.UserDatabase`.
@@ -19,7 +26,9 @@ The PostgreSQL integration test verifies row isolation for every tenant-owned
 table currently carrying an RLS policy: `profile_versions`,
 `workspace_integrations`, `lifecycle_email_outbox`, `job_observations`,
 `evaluation_runs`, `match_evidence`, `material_records`,
-`workspace_scrape_runs`, and `user_cvs`. The five job, run, match, and material tables use both
+`workspace_scrape_runs`, `user_cvs`, `workspace_automation`,
+`job_applications`, and `apply_attempts`. A second test signs up through the API
+and runs the worker with a restricted role. The five job, run, match, and material tables use both
 `ENABLE` and `FORCE ROW LEVEL SECURITY`. The test uses a temporary runtime role
 that is neither a superuser, table owner, nor `BYPASSRLS` role; it exercises
 cross-workspace reads, writes, and missing transaction-local workspace context.
@@ -34,8 +43,7 @@ unit/API tests are not evidence of PostgreSQL RLS behavior.
 `job_observations` and `match_evidence` are immutable snapshots. An evaluation
 run records its state and source profile version; each result references the
 exact job observation and profile version. Material records are workspace
-scoped and reviewable. The generation API requires an explicitly injected
-adapter; without one it returns an unavailable response and never attempts to
+scoped and reviewable. Drafts use only the workspace's own provider key and never
 load personal-agent credentials or invoke the legacy pipeline.
 
 Lifecycle email requests are committed to the outbox in the same transaction
@@ -49,8 +57,8 @@ can cause a prior link to be superseded on retry.
 delivers a bounded batch for one workspace using the same PostgreSQL runtime
 role, RLS context, and OCI Email Delivery adapter as the API. Supply the
 workspace UUID from trusted deployment orchestration; the command deliberately
-does not enumerate tenants or bypass RLS. A scheduler must invoke it for each
-workspace that needs retry delivery. The deployment must provide
+does not enumerate tenants or bypass RLS. `python user_worker.py` does the same
+for every workspace in turn, so a separate scheduler is not needed. The deployment must provide
 `USER_DATABASE_URL`, the OCI email settings, and `USER_PRODUCT_PUBLIC_URL`;
 these values are intentionally not populated in the repository.
 

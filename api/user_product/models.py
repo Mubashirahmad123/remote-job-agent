@@ -153,7 +153,11 @@ class ProfileVersion(Base):
 
 
 class WorkspaceIntegration(Base):
-    """Write-only secret integration metadata; the secret lives in Vault only."""
+    """Write-only secret integration metadata.
+
+    ``vault_secret_ref`` is a Vault reference or an ``enc:v1:`` ciphertext from
+    :mod:`api.user_product.local_custody`, never a readable key.
+    """
 
     __tablename__ = "workspace_integrations"
     __table_args__ = (
@@ -166,7 +170,7 @@ class WorkspaceIntegration(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
     )
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
-    vault_secret_ref: Mapped[str] = mapped_column(String(512), nullable=False)
+    vault_secret_ref: Mapped[str] = mapped_column(Text, nullable=False)
     validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
@@ -362,6 +366,13 @@ class UserCV(Base):
         ),
         UniqueConstraint("workspace_id", "id", name="uq_user_cvs_workspace_id"),
         Index("ix_user_cvs_workspace_created", "workspace_id", "created_at"),
+        Index(
+            "uq_user_cvs_active",
+            "workspace_id",
+            unique=True,
+            postgresql_where=text("is_active"),
+            sqlite_where=text("is_active"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
@@ -376,5 +387,106 @@ class UserCV(Base):
     tags_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class WorkspaceAutomation(Base):
+    """One workspace's own automation switches, limits and applicant details."""
+
+    __tablename__ = "workspace_automation"
+    __table_args__ = (
+        CheckConstraint("daily_limit BETWEEN 1 AND 25", name="ck_workspace_automation_limit"),
+        CheckConstraint("min_fit_score BETWEEN 0 AND 100", name="ck_workspace_automation_fit"),
+    )
+
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    auto_apply_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    daily_scrape_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    include_unknown: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    daily_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    min_fit_score: Mapped[int] = mapped_column(Integer, nullable=False, default=70)
+    applicant_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    answers_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    company_boards_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    consented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class JobApplication(Base):
+    """The user's tracker entry for one saved job."""
+
+    __tablename__ = "job_applications"
+    __table_args__ = (
+        CheckConstraint(
+            "stage IN ('saved', 'applied', 'interview', 'offer', 'rejected', 'withdrawn')",
+            name="ck_job_applications_stage",
+        ),
+        UniqueConstraint("workspace_id", "job_id", name="uq_job_applications_workspace_job"),
+        ForeignKeyConstraint(
+            ["workspace_id", "job_id"],
+            ["job_observations.workspace_id", "job_observations.id"],
+            ondelete="CASCADE",
+            name="fk_job_applications_job_workspace",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    stage: Mapped[str] = mapped_column(String(16), nullable=False, default="saved")
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class ApplyAttempt(Base):
+    """Durable Auto-Apply work item; one per job and per real posting.
+
+    ``posting_key`` names the posting itself, because the same one can be saved
+    twice under different links. ``claim_id`` names the worker turn that owns it.
+
+    ``submitting`` is committed before the submit click. An attempt found there
+    after a crash becomes ``unconfirmed`` and is never retried by the worker.
+    """
+
+    __tablename__ = "apply_attempts"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'running', 'submitting', 'submitted', 'needs_user', "
+            "'failed', 'unconfirmed', 'cancelled')",
+            name="ck_apply_attempts_status",
+        ),
+        UniqueConstraint("workspace_id", "job_id", name="uq_apply_attempts_workspace_job"),
+        UniqueConstraint("workspace_id", "posting_key", name="uq_apply_attempts_workspace_posting"),
+        ForeignKeyConstraint(
+            ["workspace_id", "job_id"],
+            ["job_observations.workspace_id", "job_observations.id"],
+            ondelete="CASCADE",
+            name="fk_apply_attempts_job_workspace",
+        ),
+        Index("ix_apply_attempts_ready", "workspace_id", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    posting_key: Mapped[str] = mapped_column(String(300), nullable=False)
+    claim_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    requested_by: Mapped[str] = mapped_column(String(8), nullable=False, default="auto")
+    reason_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    questions_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    tries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    clicked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)

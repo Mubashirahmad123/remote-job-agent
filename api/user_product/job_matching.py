@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from api.user_product.ats import detect_platform
 from api.user_product.eligibility import JobEligibilityFacts, evaluate_eligibility
 
 
@@ -163,6 +164,7 @@ def stored_job_payload(record: Any) -> dict[str, Any]:
         "company": record.company,
         "url": record.url,
         "source": record.source,
+        "apply_platform": detect_platform(record.url),
         "description": record.description,
         "facts": json.loads(record.facts_json),
         "observed_at": record.observed_at,

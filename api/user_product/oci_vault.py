@@ -185,6 +185,10 @@ class OCIVaultCustody(SecretCustody):
             ) from exc
 
 
+    async def read_provider_secret(self, *, workspace_id: str, provider: str, reference: str) -> str:
+        raise NotImplementedError("Reading keys back from OCI Vault is not implemented")
+
+
 # ---------------------------------------------------------------------------
 # Startup helper: wire the OCI Vault custody into the FastAPI app
 # ---------------------------------------------------------------------------

@@ -6,12 +6,16 @@ import asyncio
 import json
 import logging
 import re
+import time
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
+from api.user_product.apply_service import automation
+from api.user_product.ats import company_board_adapters
 from api.user_product.job_matching import evaluate_job
 from api.user_product.models import (
     EvaluationRun,
@@ -28,6 +32,49 @@ from api.user_product.scraper_adapters import ScrapeSourceError, is_profile_rele
 
 logger = logging.getLogger(__name__)
 SourceAdapter = Callable[[dict[str, Any]], list[dict[str, Any]]]
+
+
+STALE_RUN = timedelta(minutes=30)
+# Sources not started by then are reported as failed, so one run cannot block others.
+RUN_SECONDS = 600
+
+
+async def workspace_adapters(session, workspace_id: str, base: dict) -> dict[str, SourceAdapter]:
+    """Public boards plus the company career pages this user added."""
+    boards = json.loads((await automation(session, workspace_id)).company_boards_json)
+    return {**base, **company_board_adapters(boards)}
+
+
+async def fail_stale_runs(session, workspace_id: str) -> None:
+    """Close runs whose process died, so the workspace can start a new one."""
+    await session.execute(
+        update(WorkspaceScrapeRun)
+        .where(
+            WorkspaceScrapeRun.workspace_id == workspace_id,
+            WorkspaceScrapeRun.status.in_(("pending", "running")),
+            WorkspaceScrapeRun.created_at <= utc_now() - STALE_RUN,
+        )
+        .values(status="failed", error_code="run_interrupted", completed_at=utc_now())
+    )
+
+
+async def latest_profile(session, workspace_id: str) -> ProfileVersion | None:
+    return await session.scalar(
+        select(ProfileVersion)
+        .where(ProfileVersion.workspace_id == workspace_id)
+        .order_by(ProfileVersion.version.desc())
+        .limit(1)
+    )
+
+
+async def create_scrape_run(session, workspace_id: str, profile_id: str, sources) -> WorkspaceScrapeRun:
+    return await WorkspaceScrapeRepository(session, workspace_id).create_run(
+        profile_version_id=profile_id,
+        source_results=[
+            {"source": source, "status": "pending", "fetched_jobs": 0, "saved_jobs": 0, "error_code": None}
+            for source in sources
+        ],
+    )
 
 
 def _canonical_url(value: str) -> str:
@@ -141,12 +188,13 @@ async def execute_user_scrape(
             _append_event(
                 run,
                 event_type="run",
-                message="Manual scrape started with the saved profile.",
+                message="Scrape started with the saved profile.",
             )
 
         saved_job_ids: list[str] = []
         failed_sources = 0
         completed_sources = 0
+        deadline = time.monotonic() + RUN_SECONDS
         for source_name, adapter in adapters.items():
             await _persist_source_result(
                 database,
@@ -160,6 +208,8 @@ async def execute_user_scrape(
                 event_message="Connecting to public board.",
             )
             try:
+                if time.monotonic() > deadline:
+                    raise ScrapeSourceError("time_limit")
                 fetched = await asyncio.to_thread(adapter, profile_policy)
                 normalized = [
                     job

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
 
 from api.errors import failure
+from api.ratelimit import RateLimiter
+from api.user_product.apply_service import active_cv, material_context
 from api.user_product.auth import SessionIdentity
 from api.user_product.database import UserDatabase
 from api.user_product.deps import get_user_database, require_user_identity
-from api.user_product.models import JobObservation, MatchEvidence, ProfileVersion
+from api.user_product.llm import MaterialGenerator, ProviderError, workspace_provider
 from api.user_product.records import WorkspaceRecordsRepository
 from api.user_product.schemas import (
     GenerateMaterialRequest,
@@ -25,6 +25,9 @@ router = APIRouter(
     tags=["user-materials"],
     dependencies=[Depends(require_user_identity)],
 )
+
+
+_generation_limiter = RateLimiter(limit=30, window_seconds=3600)
 
 
 def _material_payload(record: Any) -> dict:
@@ -96,51 +99,37 @@ async def generate_material(
     database: UserDatabase = Depends(get_user_database),
 ) -> dict:
     generator = getattr(request.app.state, "user_product_material_generator", None)
-    if generator is None:
+    custody = getattr(request.app.state, "user_product_secret_custody", None)
+    if generator is None and custody is None:
         raise HTTPException(
             status_code=503,
             detail="Material generation is unavailable: no provider adapter is configured.",
         )
 
     async with database.transaction(identity.workspace_id) as session:
-        repository = WorkspaceRecordsRepository(session, identity.workspace_id)
-        match = await repository.match(body.match_id)
+        match = await WorkspaceRecordsRepository(
+            session, identity.workspace_id
+        ).match(body.match_id)
         if match is None:
             raise HTTPException(status_code=404, detail="Match not found")
-        job = await session.scalar(
-            select(JobObservation).where(
-                JobObservation.workspace_id == identity.workspace_id,
-                JobObservation.id == match.job_id,
-            )
-        )
-        profile = await session.scalar(
-            select(ProfileVersion).where(
-                ProfileVersion.workspace_id == identity.workspace_id,
-                ProfileVersion.id == match.profile_version_id,
-            )
-        )
-        if job is None or profile is None:
-            raise HTTPException(status_code=404, detail="Match evidence not found")
-        generator_context = {
-            "kind": body.kind,
-            "profile": json.loads(profile.policy_json),
-            "job": {
-                "id": job.id,
-                "title": job.title,
-                "company": job.company,
-                "description": job.description,
-                "facts": json.loads(job.facts_json),
-            },
-            "match": {
-                "id": match.id,
-                "eligibility": match.eligibility,
-                "eligibility_reasons": json.loads(match.eligibility_reasons_json),
-                "fit_score": match.fit_score,
-                "fit_reasons": json.loads(match.fit_reasons_json),
-            },
-        }
+        context = await material_context(session, identity.workspace_id, match)
+        cv = await active_cv(session, identity.workspace_id)
+    if context is None:
+        raise HTTPException(status_code=404, detail="Match evidence not found")
+    generator_context = {"kind": body.kind, **context}
 
     try:
+        if generator is None:
+            if cv is None:
+                raise HTTPException(status_code=409, detail="Choose an active CV first.")
+            decision = _generation_limiter.allow(identity.workspace_id)
+            if not decision.allowed:
+                raise HTTPException(
+                    status_code=429, detail="Too many documents this hour. Try again later.",
+                    headers={"Retry-After": str(decision.retry_after)},
+                )
+            client = await workspace_provider(database, custody, identity.workspace_id)
+            generator = MaterialGenerator(client, cv.extracted_text or "")
         result = await generator.generate_material(**generator_context)
         validated = MaterialRequest(
             kind=body.kind,
@@ -148,6 +137,10 @@ async def generate_material(
             content=result["content"],
             match_id=body.match_id,
         )
+    except HTTPException:
+        raise
+    except ProviderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except Exception as exc:
         raise failure("User material generation", exc, status_code=503) from exc
 

@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/user-auth.css">
-  <link rel="stylesheet" href="css/user-dashboard.css">
+  <link rel="stylesheet" href="css/user-dashboard.css?v=20261224">
   <link rel="stylesheet" href="css/user-scrape-monitor.css?v=20261110">
 </head>
 <body class="ud-page">
@@ -39,17 +39,17 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 17 6-6 4 4 6-7M4 21h16"></path></svg>
           <span class="ud-nav-label">Scrape Monitor</span>
         </button>
-        <button class="ud-nav-link ud-nav-disabled" type="button" disabled title="User-owned CV storage and studio workflows are not available yet" aria-label="CV &amp; Resume Studio, not ready">
+        <button class="ud-nav-link" type="button" data-user-view="resume-studio" aria-label="CV &amp; Resume Studio" title="CV &amp; Resume Studio">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6M8 13h8m-8 4h8"></path></svg>
-          <span class="ud-nav-label">CV &amp; Resume Studio</span><small>Not ready</small>
+          <span class="ud-nav-label">CV &amp; Resume Studio</span>
         </button>
-        <button class="ud-nav-link ud-nav-disabled" type="button" disabled title="Workspace-scoped application workflows are not available yet" aria-label="Auto-Apply Cockpit, not ready">
+        <button class="ud-nav-link" type="button" data-user-view="auto-apply" aria-label="Auto-Apply Cockpit" title="Auto-Apply Cockpit">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-          <span class="ud-nav-label">Auto-Apply Cockpit</span><small>Not ready</small>
+          <span class="ud-nav-label">Auto-Apply Cockpit</span><span class="ud-nav-count" id="applyNavCount" hidden></span>
         </button>
-        <button class="ud-nav-link ud-nav-disabled" type="button" disabled title="A workspace-scoped application tracker is not available yet" aria-label="Pipeline Tracker, not ready">
+        <button class="ud-nav-link" type="button" data-user-view="pipeline-tracker" aria-label="Pipeline Tracker" title="Pipeline Tracker">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 11 3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
-          <span class="ud-nav-label">Pipeline Tracker</span><small>Not ready</small>
+          <span class="ud-nav-label">Pipeline Tracker</span>
         </button>
         <p class="ud-nav-heading ud-nav-account-heading">Account</p>
         <a class="ud-nav-link" href="user-onboarding.html" title="Search profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg><span class="ud-nav-label">Search profile</span></a>
@@ -110,10 +110,10 @@
             <span>Next steps</span>
             <p id="summaryNextStep">Checking your profile and saved jobs…</p>
             <div class="ud-capability-list">
-              <span data-capability="scraping">Scrape Monitor <small>Manual runs</small></span>
-              <span data-capability="cv">CV &amp; Resume Studio <small>Unavailable</small></span>
-              <span data-capability="apply">Auto-Apply Cockpit <small>Unavailable</small></span>
-              <span data-capability="tracker">Pipeline Tracker <small>Unavailable</small></span>
+              <span data-capability="scraping">Scrape Monitor <small id="summaryScraping">Manual runs</small></span>
+              <span data-capability="cv">Active CV <small id="summaryCv">Checking…</small></span>
+              <span data-capability="apply">Auto-Apply <small id="summaryApply">Checking…</small></span>
+              <span data-capability="tracker">Tracked applications <small id="summaryTracker">Checking…</small></span>
             </div>
           </article>
         </div>
@@ -245,13 +245,124 @@
         </section>
         <details class="ud-scrape-note">
           <summary>Sources and run details</summary>
-          <p>Searches RemoteOK and Remotive. Remotive receives up to three target-role terms; your other profile details stay in this workspace. Runs start only when you choose to start one.</p>
-          <p>Runs currently execute in this API process. A server restart can interrupt an active run; scheduled and durable background execution are not enabled.</p>
+          <p>Searches public job boards and the company career pages you add in the Auto-Apply Cockpit. Some boards receive up to three target-role terms; your other profile details stay in this workspace.</p>
+          <p>Runs start when you start one, or once a day if you turn on the daily search. A server restart can interrupt a run you started here; it is then marked as failed and you can start another.</p>
         </details>
+      </section>
+      </section>
+      <section class="ud-view" id="resume-studio" aria-labelledby="studioTitle" hidden>
+      <header class="ud-page-header">
+        <div>
+          <p class="ud-breadcrumb">Your workspace / CV &amp; Resume Studio</p>
+          <h1 id="studioTitle">CV &amp; Resume Studio</h1>
+          <p class="ud-lede">Keep your CVs here and choose the one to use. Drafts are written from that CV and your confirmed profile, with your own AI key.</p>
+        </div>
+        <a class="ud-profile-link" href="user-settings.html">Manage AI keys</a>
+      </header>
+      <section class="ud-section" aria-labelledby="cvListTitle">
+        <div class="ud-section-heading">
+          <div><h2 id="cvListTitle">Your CVs</h2><p>PDF or DOCX. The active CV is attached to applications.</p></div>
+        </div>
+        <form id="cvForm" class="ud-inline-form">
+          <label class="ua-field"><span>Add a CV</span><input id="cvFile" type="file" accept=".pdf,.docx" required></label>
+          <button class="ud-primary" type="submit">Upload CV</button>
+        </form>
+        <p id="cvStatus" class="ud-status" role="status" aria-live="polite" data-kind="info">Loading your CVs…</p>
+        <ul id="cvList" class="ud-rows"></ul>
+      </section>
+      <section class="ud-section" aria-labelledby="draftTitle">
+        <div class="ud-section-heading">
+          <div><h2 id="draftTitle">Drafts for a job</h2><p>Drafts are for you to read and correct. Creating one sends nothing to an employer.</p></div>
+        </div>
+        <form id="draftForm" class="ud-inline-form">
+          <label class="ua-field"><span>Evaluated job</span><select id="draftMatch" required></select></label>
+          <label class="ua-field"><span>Document</span><select id="draftKind"><option value="cover_letter">Cover letter</option><option value="resume">Tailored resume</option><option value="interview_notes">Interview notes</option></select></label>
+          <button class="ud-primary" type="submit">Write draft</button>
+        </form>
+        <p id="draftStatus" class="ud-status" role="status" aria-live="polite"></p>
+        <div id="draftList" class="ud-matches-list"></div>
+      </section>
+      </section>
+
+      <section class="ud-view" id="auto-apply" aria-labelledby="applyTitle" hidden>
+      <header class="ud-page-header">
+        <div>
+          <p class="ud-breadcrumb">Your workspace / Auto-Apply Cockpit</p>
+          <h1 id="applyTitle">Auto-Apply Cockpit</h1>
+          <p class="ud-lede">Sends applications for you on Greenhouse, Lever, Ashby and Workable. It stops and asks when a form needs an answer you have not given.</p>
+        </div>
+      </header>
+      <section class="ud-profile-state" id="applyPanel" aria-labelledby="applyStateTitle">
+        <span class="ud-state-mark" aria-hidden="true"></span>
+        <div><h2 id="applyStateTitle">Auto-Apply</h2><p id="applyState" role="status" aria-live="polite">Checking your settings…</p></div>
+      </section>
+      <section class="ud-section" aria-labelledby="attemptsTitle">
+        <div class="ud-section-heading"><div><h2 id="attemptsTitle">Applications</h2><p>Forms that need you come first.</p></div></div>
+        <form id="queueForm" class="ud-inline-form">
+          <label class="ua-field"><span>Apply to one saved job</span><select id="queueJob" required></select></label>
+          <button class="ud-primary" type="submit">Add to queue</button>
+        </form>
+        <p id="attemptsStatus" class="ud-status" role="status" aria-live="polite"></p>
+        <div id="attemptsList" class="ud-rows"></div>
+      </section>
+      <section class="ud-section" aria-labelledby="applySettingsTitle">
+        <div class="ud-section-heading"><div><h2 id="applySettingsTitle">Settings</h2><p>These details are written on application forms exactly as you enter them.</p></div></div>
+        <form id="applyForm" class="ud-job-form">
+          <div class="ud-form-grid">
+            <label class="ua-field"><span>First name</span><input name="first_name" maxlength="100" autocomplete="given-name"></label>
+            <label class="ua-field"><span>Last name</span><input name="last_name" maxlength="100" autocomplete="family-name"></label>
+            <label class="ua-field"><span>Email</span><input name="email" type="email" maxlength="320" autocomplete="email"></label>
+            <label class="ua-field"><span>Phone</span><input name="phone" type="tel" maxlength="40" autocomplete="tel"></label>
+            <label class="ua-field"><span>City</span><input name="location" maxlength="120"></label>
+            <label class="ua-field"><span>Country</span><input name="country" maxlength="100" autocomplete="country-name"></label>
+            <label class="ua-field"><span>LinkedIn link</span><input name="linkedin" type="url" maxlength="300"></label>
+            <label class="ua-field"><span>GitHub link</span><input name="github" type="url" maxlength="300"></label>
+            <label class="ua-field ud-form-wide"><span>Website</span><input name="website" type="url" maxlength="300"></label>
+            <label class="ua-field"><span>Applications per day</span><input name="daily_limit" type="number" min="1" max="25" required></label>
+            <label class="ua-field"><span>Lowest fit score to apply</span><input name="min_fit_score" type="number" min="0" max="100" required></label>
+            <label class="ua-field ud-form-wide"><span>Company career pages <small>(one link per line, up to 20)</small></span><textarea name="company_boards" rows="4" placeholder="https://jobs.lever.co/company"></textarea></label>
+          </div>
+          <fieldset class="ud-switches">
+            <legend>Automation</legend>
+            <label><input type="checkbox" name="daily_scrape_enabled"> Search for new jobs once a day</label>
+            <label><input type="checkbox" name="include_unknown"> Also apply when eligibility is unknown</label>
+            <label><input type="checkbox" name="auto_apply_enabled"> Apply automatically to matching jobs</label>
+            <label id="authorizeRow" hidden><input type="checkbox" name="authorize_submission"> I allow this to send real applications in my name, with my active CV</label>
+          </fieldset>
+          <p id="applyFormStatus" class="ud-status" role="status" aria-live="polite"></p>
+          <button class="ud-primary" type="submit">Save settings</button>
+        </form>
+      </section>
+      <section class="ud-section" id="answersSection" aria-labelledby="answersTitle" hidden>
+        <div class="ud-section-heading"><div><h2 id="answersTitle">Saved answers</h2><p>Used whenever a form asks the same question. Clear an answer to be asked again.</p></div></div>
+        <form id="answersForm">
+          <div id="answersList" class="ud-form-grid"></div>
+          <p id="answersStatus" class="ud-status" role="status" aria-live="polite"></p>
+          <button class="ud-primary" type="submit">Save answers</button>
+        </form>
+      </section>
+      </section>
+
+      <section class="ud-view" id="pipeline-tracker" aria-labelledby="trackerTitle" hidden>
+      <header class="ud-page-header">
+        <div>
+          <p class="ud-breadcrumb">Your workspace / Pipeline Tracker</p>
+          <h1 id="trackerTitle">Pipeline Tracker</h1>
+          <p class="ud-lede">Follow every application. Confirmed Auto-Apply submissions are added for you; add the ones you send yourself.</p>
+        </div>
+      </header>
+      <section class="ud-section" aria-label="Tracked applications">
+        <form id="trackForm" class="ud-inline-form">
+          <label class="ua-field"><span>Track a saved job</span><select id="trackJob" required></select></label>
+          <button class="ud-primary" type="submit">Mark as applied</button>
+        </form>
+        <p id="trackerStatus" class="ud-status" role="status" aria-live="polite" data-kind="info">Loading your applications…</p>
+        <div id="trackerList" class="ud-rows"></div>
       </section>
       </section>
     </main>
   </div>
-  <script src="js/user-dashboard.js?v=20261110"></script>
+  <script src="js/user-dashboard.js?v=20261224"></script>
+  <script src="js/user-workflows.js?v=20261224"></script>
 </body>
 </html>

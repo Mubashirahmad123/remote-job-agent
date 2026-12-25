@@ -1,4 +1,8 @@
-"""OCI Vault boundary. No implementation may return a user-provided secret."""
+"""Secret custody boundary.
+
+A stored key may be read back only inside the server, to call the user's own
+provider. No route, log line or job payload may carry it.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +13,8 @@ from fastapi import HTTPException, Request
 
 class SecretCustody(Protocol):
     async def write_provider_secret(self, *, workspace_id: str, provider: str, secret: str) -> str: ...
+
+    async def read_provider_secret(self, *, workspace_id: str, provider: str, reference: str) -> str: ...
 
 
 def get_secret_custody(request: Request) -> SecretCustody:

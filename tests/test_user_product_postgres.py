@@ -23,13 +23,16 @@ from api.user_product.database import UserDatabase
 from api.user_product.email_outbox import enqueue_lifecycle_email
 from api.user_product.integrations import WorkspaceIntegrationRepository
 from api.user_product.models import (
+    ApplyAttempt,
     EvaluationRun,
+    JobApplication,
     JobObservation,
     LifecycleEmailOutbox,
     MatchEvidence,
     MaterialRecord,
     ProfileVersion,
     UserCV,
+    WorkspaceAutomation,
     WorkspaceIntegration,
     WorkspaceScrapeRun,
 )
@@ -52,6 +55,17 @@ def _cv(workspace_id: str) -> UserCV:
         status="parsed",
         extracted_text="private CV text",
     )
+
+
+def _automation_rows(workspace_id: str, job_id: str) -> list:
+    return [
+        WorkspaceAutomation(workspace_id=workspace_id, answers_json='{"private": "answer"}'),
+        JobApplication(workspace_id=workspace_id, job_id=job_id, notes="private note"),
+        ApplyAttempt(workspace_id=workspace_id, job_id=job_id, posting_key=job_id),
+    ]
+
+
+AUTOMATION_MODELS = (WorkspaceAutomation, JobApplication, ApplyAttempt)
 
 
 def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
@@ -82,7 +96,8 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     "GRANT SELECT, INSERT, UPDATE, DELETE "
                     "ON profile_versions, workspace_integrations, lifecycle_email_outbox, "
                     "job_observations, evaluation_runs, match_evidence, material_records, "
-                    "workspace_scrape_runs, user_cvs TO "
+                    "workspace_scrape_runs, user_cvs, workspace_automation, "
+                    "job_applications, apply_attempts TO "
                     + role_name
                 )
                 # Saving a profile version locks its workspace row (FOR UPDATE).
@@ -158,6 +173,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 scrape_a.status = "completed"
                 scrape_a.evaluation_run_id = run_a.id
                 session.add(_cv(workspace_a.id))
+                session.add_all(_automation_rows(workspace_a.id, job_a.id))
             async with runtime_database.transaction(workspace_b.id) as session:
                 await WorkspaceProfileRepository(session, workspace_b.id).create_version(
                     {"profession": "sales"}
@@ -196,6 +212,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 scrape_b.status = "completed"
                 scrape_b.evaluation_run_id = run_b.id
                 session.add(_cv(workspace_b.id))
+                session.add_all(_automation_rows(workspace_b.id, job_b.id))
 
             async with runtime_database.transaction(workspace_a.id) as session:
                 profiles = list(await session.scalars(select(ProfileVersion)))
@@ -216,6 +233,9 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 assert [record.workspace_id for record in scrape_runs] == [workspace_a.id]
                 cvs = list(await session.scalars(select(UserCV)))
                 assert [record.workspace_id for record in cvs] == [workspace_a.id]
+                for model in AUTOMATION_MODELS:
+                    rows = list(await session.scalars(select(model)))
+                    assert [record.workspace_id for record in rows] == [workspace_a.id]
 
                 visible_profile = await session.scalar(
                     select(ProfileVersion).where(ProfileVersion.workspace_id == workspace_b.id)
@@ -298,7 +318,17 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     .values(extracted_text="tampered")
                 )
                 assert affected.rowcount == 0
+                for model, values in (
+                    (WorkspaceAutomation, {"auto_apply_enabled": True}),
+                    (JobApplication, {"stage": "offer"}),
+                    (ApplyAttempt, {"status": "cancelled"}),
+                ):
+                    affected = await session.execute(
+                        update(model).where(model.workspace_id == workspace_b.id).values(**values)
+                    )
+                    assert affected.rowcount == 0
                 for model in (
+                    *AUTOMATION_MODELS,
                     UserCV,
                     JobObservation,
                     EvaluationRun,
@@ -438,6 +468,19 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     async with runtime_database.transaction(context_id) as session:
                         session.add(_cv(workspace_a.id))
                         await session.flush()
+                # The policy is checked before the unique keys, so A's rows can stay.
+                for index in range(len(AUTOMATION_MODELS)):
+                    with pytest.raises(DBAPIError, match="row-level security"):
+                        async with runtime_database.transaction(context_id) as session:
+                            session.add(_automation_rows(workspace_a.id, job_a.id)[index])
+                            await session.flush()
+
+            # A row in A's workspace cannot point at B's job either.
+            for model, extra in ((JobApplication, {}), (ApplyAttempt, {"posting_key": "other"})):
+                with pytest.raises(DBAPIError, match="foreign key"):
+                    async with runtime_database.transaction(workspace_a.id) as session:
+                        session.add(model(workspace_id=workspace_a.id, job_id=job_b.id, **extra))
+                        await session.flush()
 
             async with runtime_database.transaction() as session:
                 context = await session.scalar(
@@ -453,6 +496,8 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                 assert list(await session.scalars(select(MaterialRecord))) == []
                 assert list(await session.scalars(select(WorkspaceScrapeRun))) == []
                 assert list(await session.scalars(select(UserCV))) == []
+                for model in AUTOMATION_MODELS:
+                    assert list(await session.scalars(select(model))) == []
 
             with pytest.raises(DBAPIError):
                 async with runtime_database.transaction() as session:
@@ -576,7 +621,10 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                                   'match_evidence',
                                   'material_records',
                                   'workspace_scrape_runs',
-                                  'user_cvs'
+                                  'user_cvs',
+                                  'workspace_automation',
+                                  'job_applications',
+                                  'apply_attempts'
                               )
                             """
                         )
@@ -592,6 +640,9 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     "material_records",
                     "workspace_scrape_runs",
                     "user_cvs",
+                    "workspace_automation",
+                    "job_applications",
+                    "apply_attempts",
                 }
                 assert all(row.relrowsecurity and row.relforcerowsecurity for row in policies)
                 assert all(row.table_owner != role_name for row in policies)
@@ -608,6 +659,8 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                             f"ALTER TABLE {table} DISABLE TRIGGER {table}_immutable"
                         )
                     for table in (
+                        "apply_attempts",
+                        "job_applications",
                         "material_records",
                         "match_evidence",
                         "workspace_scrape_runs",
@@ -647,5 +700,71 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     await connection.exec_driver_sql(f"DROP OWNED BY {role_name}")
                     await connection.exec_driver_sql(f"DROP ROLE {role_name}")
             await admin_engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_signup_and_worker_run_with_a_restricted_role(monkeypatch):
+    """The app itself, not only its tables, must work when RLS applies to it."""
+    import httpx
+
+    import user_worker
+    from api.app import create_app
+    from api.user_product.email import get_lifecycle_email_sender
+    from api.user_product.deps import get_user_database
+
+    monkeypatch.delenv("USER_AUTO_APPLY_ENABLED", raising=False)
+    suffix = uuid.uuid4().hex
+    role, password, email = f"up_app_{suffix}", uuid.uuid4().hex, f"{suffix}@example.com"
+    sent = []
+
+    class Sender:
+        async def send_verification(self, *, email, raw_token):
+            sent.append(("verify", email))
+
+        async def send_password_reset(self, *, email, raw_token):
+            sent.append(("reset", email))
+
+    async def scenario():
+        admin = create_async_engine(ADMIN_URL)
+        runtime = None
+        try:
+            async with admin.begin() as connection:
+                await connection.exec_driver_sql(
+                    f"CREATE ROLE {role} LOGIN PASSWORD '{password}' NOSUPERUSER NOBYPASSRLS"
+                )
+                await connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA public TO {role}")
+                await connection.exec_driver_sql(
+                    f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role}"
+                )
+            url = make_url(ADMIN_URL).set(username=role, password=password)
+            runtime = UserDatabase(url.render_as_string(hide_password=False))
+            app = create_app()
+            app.dependency_overrides[get_user_database] = lambda: runtime
+            app.dependency_overrides[get_lifecycle_email_sender] = Sender
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://localhost"
+            ) as client:
+                signup = await client.post(
+                    "/api/user/v1/auth/signup", json={"email": email, "password": "Test-pass-12345"}
+                )
+                assert signup.status_code == 202, signup.text
+                reset = await client.post("/api/user/v1/auth/password-reset", json={"email": email})
+                assert reset.status_code == 202, reset.text
+            assert sent == [("verify", email), ("reset", email)]
+            await user_worker.run_once(runtime, sender=Sender(), adapters={})
+        finally:
+            if runtime is not None:
+                await runtime.dispose()
+            async with admin.begin() as connection:
+                for statement in (
+                    "DELETE FROM workspaces WHERE account_id IN "
+                    "(SELECT id FROM user_accounts WHERE email = :email)",
+                    "DELETE FROM user_accounts WHERE email = :email",
+                ):
+                    await connection.execute(text(statement), {"email": email})
+                await connection.exec_driver_sql(f"DROP OWNED BY {role}")
+                await connection.exec_driver_sql(f"DROP ROLE {role}")
+            await admin.dispose()
 
     asyncio.run(scenario())

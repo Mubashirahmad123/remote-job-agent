@@ -9,6 +9,7 @@ __pycache__/
 *.pyo
 *.pyd
 .env
+.env.backup
 keys.json
 my_cv.pdf
 # The CV embedding cache. It is derived from my_cv.pdf, which the line above

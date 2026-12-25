@@ -1,5 +1,6 @@
 # Secrets & API keys (NEVER commit)
 .env
+.env.backup
 keys.json
 key.json
 key.example.json
@@ -76,3 +77,6 @@ recon-*.json
 
 # Playwright CLI snapshots & session data
 .playwright-cli/
+
+# Code graph, rebuilt locally (see AGENTS.md)
+graphify-out/

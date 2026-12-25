@@ -25,6 +25,7 @@ exist yet.
 | `tdd-workflow` | New behaviour or a bug fix: failing test first |
 | `security-review` | Any diff touching auth, tenancy, uploads, secrets or cookies |
 | `code-review` | Before merging any diff |
+| `graphify` | Finding callers and links before a change; run `graphify update .` after code changes (see `AGENTS.md`) |
 | `verification-before-completion` | Before saying something works |
 | `conventional-commit-review` | Checking a commit message; keep this repo's short lowercase style from `AGENTS.md` |
 
@@ -76,16 +77,16 @@ Status is what the code shows today: **done**, **partial** or **missing**.
 
 | Work item (USER_PRODUCT.md) | Status | Where | Load first |
 |---|---|---|---|
-| Workspace isolation, RLS, migrations (§2, §3) | partial: covers today's tables | `migrations/user_product/`, `api/user_product/database.py`, `models.py`, `records.py` | `supabase-postgres-best-practices`, `postgres-patterns` |
-| Sessions, CSRF, email verification, reset (§2) | done, email not live | `api/user_product/auth.py`, `sessions.py`, `security.py`, `api/routers/user_auth.py` | `secure-coding`, `fastapi-patterns` |
-| Rate limits per IP, account and workspace (§2) | partial: auth routes only | `api/ratelimit.py`, `api/routers/user_*.py` | `rate-limiting` |
+| Workspace isolation, RLS, migrations (§2, §3) | done for every current table | `migrations/user_product/`, `api/user_product/database.py`, `models.py`, `records.py` | `supabase-postgres-best-practices`, `postgres-patterns` |
+| Sessions, CSRF, email verification, reset (§2) | done; email by SMTP, OCI or local mode | `api/user_product/auth.py`, `sessions.py`, `security.py`, `api/routers/user_auth.py` | `secure-coding`, `fastapi-patterns` |
+| Rate limits per IP, account and workspace (§2) | partial: auth, uploads and drafts; per process | `api/ratelimit.py`, `api/routers/user_*.py` | `rate-limiting` |
 | CORS allowlist (§2) | partial | `api/app.py` | `cors-configuration` |
 | New `/api/user/v1/*` endpoints | ongoing | `api/routers/user_*.py`, `api/user_product/schemas.py` | `fastapi-patterns`, `api-and-interface-design` |
-| CV upload and parsing (§3) | partial: upload works, no structured parsing or active CV | `api/user_product/cv_router.py`, `cv_files.py` | `secure-coding`, `fastapi-patterns`, `tdd-workflow`, `ai-regression-testing` |
+| CV upload and parsing (§3) | partial: upload, active CV and limits work; no structured parsing | `api/user_product/cv_router.py`, `cv_files.py` | `secure-coding`, `fastapi-patterns`, `tdd-workflow`, `ai-regression-testing` |
 | Private file storage (§2) | missing: CVs go to local disk | `api/user_product/cv_files.py` | `secure-coding`, `architecture-patterns`, gap: `oci-services` |
-| User API keys in OCI Vault (§2) | partial: wired at startup, OCI settings not configured | `api/user_product/oci_vault.py`, `integrations.py`, `secrets.py` | `secure-coding`, `error-handling`, gap: `oci-services` |
-| Email delivery and its scheduler (§6) | partial: worker exists, nothing runs it | `deliver_outbox_worker.py`, `api/user_product/email_outbox.py`, `oci_email.py` | `error-handling`, gap: `oci-services` |
-| Durable, scheduled scraping (§6) | missing: runs inside the API process | `api/routers/user_scrapes.py`, `api/user_product/scrape_service.py` | `dev-team`, `architecture`, `architecture-patterns`, `error-handling` |
+| User API keys in OCI Vault (§2) | done: encrypted in Postgres; OCI Vault cannot read back | `api/user_product/local_custody.py`, `integrations.py`, `secrets.py`, `oci_vault.py` | `secure-coding`, `error-handling`, gap: `oci-services` |
+| Email delivery and its scheduler (§6) | done: `user_worker.py` sends it; not live | `user_worker.py`, `api/user_product/email_outbox.py`, `smtp_email.py`, `oci_email.py` | `error-handling`, gap: `oci-services` |
+| Durable, scheduled scraping (§6) | partial: opt-in daily search in the worker; manual runs use the API process | `user_worker.py`, `api/routers/user_scrapes.py`, `api/user_product/scrape_service.py` | `dev-team`, `architecture`, `architecture-patterns`, `error-handling` |
 | More job boards (§6) | partial | `api/user_product/scraper_adapters.py` | `error-handling`, `tdd-workflow` |
 | Quotas and LLM budgets per workspace (§2) | missing | new, with `api/user_product/` | `rate-limiting`, `supabase-postgres-best-practices` |
 
@@ -94,7 +95,7 @@ Status is what the code shows today: **done**, **partial** or **missing**.
 | Work item | Status | Where | Load first |
 |---|---|---|---|
 | Matching for software, marketing and sales (§2, §3) | partial | `api/user_product/eligibility.py`, `job_matching.py`, `tools/matching_*.py` | `tdd-workflow`, `testing-strategy`, gap: `matching-evidence-contract` |
-| Resume and cover-letter generation (§3) | partial: no adapter configured | `api/routers/user_materials.py`, new adapter | `architecture-patterns`, `error-handling`, gap: `matching-evidence-contract` |
+| Resume and cover-letter generation (§3) | done with the user's own key; quality not evaluated | `api/user_product/llm.py`, `api/routers/user_materials.py` | `architecture-patterns`, `error-handling`, gap: `matching-evidence-contract` |
 | Moving code into the shared package | ongoing | `packages/core/` | `architecture-patterns`, `ai-regression-testing` |
 
 ### Frontend
@@ -104,18 +105,21 @@ The frontend is vanilla JS with no build step. Follow [DESIGN.md](DESIGN.md).
 | Work item | Status | Where | Load first |
 |---|---|---|---|
 | Onboarding, settings, account pages (§3) | partial | `frontend/user-*.html`, `frontend/js/user-*.js` | `frontend-design:frontend-design`, `design:ux-copy` |
-| CV & Resume Studio, Auto-Apply, Tracker for users (§6) | missing | `frontend/user-dashboard.html`, `frontend/js/user-dashboard.js` | `dev-team`, `api-and-interface-design`, then `frontend-design:frontend-design` |
+| CV & Resume Studio, Auto-Apply, Tracker for users (§6) | done; no real application sent yet | `frontend/user-dashboard.html`, `frontend/js/user-workflows.js`, `api/user_product/apply_*.py` | `dev-team`, `api-and-interface-design`, then `frontend-design:frontend-design` |
 | Consistent tokens and components (§2) | ongoing | `frontend/css/user-*.css` | `design:design-system` |
 | Keyboard, focus, contrast, mobile (§2, §5) | not verified | all `frontend/user-*` pages | `design:accessibility-review` |
 
-Auto-Apply for users must keep the submit kill-switch and human review
-(`api/safety.py`). No skill overrides that.
+Auto-Apply for users submits by itself (owner decision, 2026-12-24), but only
+with the server switch, the user's own consent and their daily limit. It must
+stop at a CAPTCHA or an unanswered question. It must never send one posting
+twice. The personal agent keeps its submit
+kill-switch and human review (`api/safety.py`). No skill overrides either rule.
 
 ### Testing, release and documents
 
 | Work item | Status | Where | Load first |
 |---|---|---|---|
-| Two-workspace isolation tests (§5) | partial: no cache, queue or Object Storage tests | `tests/test_user_product_postgres.py` | `testing-strategy`, gap: `tenant-isolation` |
+| Two-workspace isolation tests (§5) | partial: no Object Storage tests | `tests/test_user_product_postgres.py` | `testing-strategy`, gap: `tenant-isolation` |
 | Full browser flow for two users (§5) | partial | `tests/e2e/user-lifecycle.test.mjs` | `e2e-testing`, `webapp-testing` |
 | Docker and OCI deployment (§4) | missing for the user product | `docker-compose.yml`, `Dockerfile`, `deploy/` | `docker-compose-patterns`, gap: `oci-services` |
 | Go / no-go before opening to users (§5) | missing | whole branch | `production-audit`, `security-review`, `browser-qa` |
@@ -128,8 +132,8 @@ storage paths only from server IDs, and has a migration with RLS and tests in
 `tests/test_user_product_cv_api.py`. Files are on local disk (`USER_CV_DIR`)
 until Object Storage exists.
 
-Still to do: an upload rate limit and storage quota (`rate-limiting`), and
-structured parsing with active-CV selection (`secure-coding`, `tdd-workflow`).
+Uploads are now limited and one CV is active. Still to do: structured parsing
+(`secure-coding`, `tdd-workflow`).
 
 ## 4. Order of work
 
@@ -137,11 +141,11 @@ Follows `USER_PRODUCT.md` §4.
 
 | Step | Work | Main skills |
 |---|---|---|
-| 1 | CV upload fix (done, §3 above); its rate limit and storage quota remain | `secure-coding`, `supabase-postgres-best-practices`, `tdd-workflow` |
+| 1 | CV upload fix and limits (done, §3 above) | `secure-coding`, `supabase-postgres-best-practices`, `tdd-workflow` |
 | 2 | ADRs, threat model, retention and restore documents | `architecture`, `architecture-decision-records` |
 | 3 | Object storage, Vault, email, durable worker, quotas | `dev-team`, `architecture-patterns`, `error-handling`, `rate-limiting` |
 | 4 | Matching and materials for marketing and sales | `testing-strategy`, `tdd-workflow` |
-| 5 | Onboarding, then CV Studio, Tracker, Auto-Apply | `frontend-design:frontend-design`, `design:accessibility-review` |
+| 5 | CV Studio, Tracker, Auto-Apply (built); check against real use | `frontend-design:frontend-design`, `design:accessibility-review` |
 | 6 | Isolation proof and release audit | `e2e-testing`, `security-review`, `production-audit` |
 
 ## 5. Skills that are missing

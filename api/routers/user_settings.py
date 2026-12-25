@@ -7,7 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from api.user_product.auth import SessionIdentity
 from api.user_product.database import UserDatabase
 from api.user_product.deps import get_user_database, require_user_identity
+from api.ratelimit import RateLimiter
 from api.user_product.integrations import WorkspaceIntegrationRepository
+from api.user_product.llm import PROVIDERS, ProviderError, workspace_provider
+from api.user_product.models import utc_now
 from api.user_product.schemas import ProviderSecretRequest
 from api.user_product.secrets import SecretCustody, get_secret_custody
 from api.user_product.security import clear_browser_session, cookie_secure, require_csrf
@@ -16,7 +19,8 @@ from api.user_product.sessions import WorkspaceSessionRepository
 router = APIRouter(
     prefix="/api/user/v1/settings", tags=["user-settings"], dependencies=[Depends(require_user_identity)]
 )
-_SUPPORTED_PROVIDERS = frozenset({"gemini", "groq", "mistral", "glm", "ollama"})
+_SUPPORTED_PROVIDERS = frozenset(PROVIDERS)
+_validation_limiter = RateLimiter(limit=10, window_seconds=3600)
 
 
 def _public(record) -> dict:
@@ -101,3 +105,45 @@ async def replace_provider_secret(
             provider=provider, vault_secret_ref=reference
         )
     return {"data": _public(record)}
+
+
+@router.post("/integrations/{provider}/validate")
+async def validate_provider_secret(
+    provider: str,
+    _: None = Depends(require_csrf),
+    identity: SessionIdentity = Depends(require_user_identity),
+    database: UserDatabase = Depends(get_user_database),
+    custody: SecretCustody = Depends(get_secret_custody),
+) -> dict:
+    """Make one tiny request with the stored key and record that it worked."""
+    if provider not in _SUPPORTED_PROVIDERS:
+        raise HTTPException(status_code=404, detail="Unsupported provider")
+    if not _validation_limiter.allow(identity.workspace_id).allowed:
+        raise HTTPException(status_code=429, detail="Too many checks. Try again later.")
+    try:
+        client = await workspace_provider(database, custody, identity.workspace_id, provider)
+        await client.complete("Reply with the single word OK.", "OK?")
+    except ProviderError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    async with database.transaction(identity.workspace_id) as session:
+        record = await WorkspaceIntegrationRepository(session, identity.workspace_id).get(provider)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Provider key not found")
+        record.validated_at = utc_now()
+        payload = _public(record)
+    return {"data": payload}
+
+
+@router.delete("/integrations/{provider}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_provider_secret(
+    provider: str,
+    _: None = Depends(require_csrf),
+    identity: SessionIdentity = Depends(require_user_identity),
+    database: UserDatabase = Depends(get_user_database),
+) -> Response:
+    """Forget a key. Later work, including queued retries, can no longer use it."""
+    async with database.transaction(identity.workspace_id) as session:
+        removed = await WorkspaceIntegrationRepository(session, identity.workspace_id).remove(provider)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Provider key not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

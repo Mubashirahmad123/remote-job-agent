@@ -274,7 +274,8 @@ jobs:
       - name: Verify offline attachment DOM in Chromium
         run: |
           docker run --rm --network none -e RUN_OFFLINE_BROWSER_TESTS=1 \
-            remote-job-agent:ci python -m pytest -q tests/test_attachment_browser.py
+            remote-job-agent:ci python -m pytest -q tests/test_attachment_browser.py \
+            tests/test_user_product_apply_browser.py
 
       # Full tests run in api-tests; source-scanning tests need .github/.git,
       # deliberately excluded from the runtime image. Run behavior suites here

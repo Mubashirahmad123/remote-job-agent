@@ -58,15 +58,13 @@ load_dotenv()
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from api.deps import bearer_from_request, cors_origins, credentials_ok, require_token
-from api.user_product.oci_email import configure_oci_email_sender
-from api.user_product.oci_vault import configure_oci_vault_custody
-from api.user_product.email import UserProductEmailUnavailable, get_lifecycle_email_sender
-from api.user_product.secrets import get_secret_custody
+from api.user_product.database import UserDatabaseUnavailable
+from api.user_product.setup import email_sender, secret_custody
 from tools.stdio import harden_stdio
 from api.routers import (
     activity,
@@ -83,12 +81,14 @@ from api.routers import (
     system,
     tracker,
     user_auth,
+    user_auto_apply,
     user_jobs,
     user_materials,
     user_profile,
     user_runs,
     user_scrapes,
     user_settings,
+    user_tracker,
 )
 from api.user_product import cv_router as user_cv
 
@@ -345,6 +345,8 @@ _USER_PRODUCT_ROUTERS = (
     user_scrapes,
     user_materials,
     user_cv,
+    user_auto_apply,
+    user_tracker,
 )
 
 
@@ -393,49 +395,16 @@ async def _lifespan(app: FastAPI):
 
     # --- User-product infrastructure ---
 
-    # OCI Email Delivery is optional for the legacy app and other user-product
-    # features. The auth routes fail closed with 503 when no sender is wired.
-    try:
-        configure_oci_email_sender(app)
-        print("[api] OCI Email Delivery sender configured", flush=True)
-    except UserProductEmailUnavailable:
-        print(
-            "[api] OCI Email Delivery is not configured; email-dependent "
-            "user-product actions will remain unavailable",
-            flush=True,
-        )
-
-    # Vault-backed secret writes also fail closed at their route dependency.
-    try:
-        configure_oci_vault_custody(app)
-        print("[api] OCI Vault custody configured", flush=True)
-    except UserProductEmailUnavailable:
-        print(
-            "[api] OCI Vault custody is not configured; secret integration "
-            "actions will remain unavailable",
-            flush=True,
-        )
-
-    # Outbox worker: deliver any pending lifecycle emails after the app
-    # starts.  In production this would be a scheduled job (cron / Temporal /
-    # CloudWatch Events).  Here we flush once at startup so the first request
-    # sees a clean state.
-    from api.user_product.email_outbox import deliver_workspace_lifecycle_emails
-    from api.user_product.database import UserDatabase
-
-    try:
-        db_url = os.getenv("USER_DATABASE_URL")
-        if db_url and db_url.startswith("postgresql+asyncpg://"):
-            edb = UserDatabase(db_url)
-            # The app has no workspace context yet, so we skip workspace-specific
-            # delivery.  The real worker will be triggered per-request or by a
-            # background scheduler.
-            print("[api] Outbox worker: startup delivery skipped (no workspace context yet)", flush=True)
-        else:
-            print("[api] Outbox worker: no USER_DATABASE_URL configured; skipping startup delivery", flush=True)
-    except Exception as exc:
-        # Never let the app fail to start because of an outbox delivery issue.
-        print(f"[api] Outbox worker startup skipped due to error: {exc}", flush=True)
+    # Both are optional for the personal app. Routes that need one answer 503
+    # when it is missing; user_worker.py does the background work.
+    app.state.user_product_email_sender = email_sender()
+    app.state.user_product_secret_custody = secret_custody()
+    print(
+        "[api] user product: "
+        f"email={'on' if app.state.user_product_email_sender else 'off'}, "
+        f"key storage={'on' if app.state.user_product_secret_custody else 'off'}",
+        flush=True,
+    )
 
     yield
 
@@ -469,6 +438,17 @@ def _warn_multi_worker() -> None:
         )
 
 
+async def _user_database_unavailable(_request: Request, exc: UserDatabaseUnavailable) -> JSONResponse:
+    print(
+        f"[user-product] cannot use the user database ({exc}). Check that PostgreSQL is running, "
+        "then run: python setup_user_db.py",
+        flush=True,
+    )
+    return JSONResponse(
+        status_code=503, content={"detail": "The user database is not available. Please try again later."}
+    )
+
+
 def create_app() -> FastAPI:
     # Status output must never crash a review/scrape worker on Windows when
     # uvicorn's stdout/stderr are redirected to a non-UTF-8 console or pipe.
@@ -491,6 +471,7 @@ def create_app() -> FastAPI:
     # The user-product database remains lazy and separate from the personal
     # agent's SQLite authentication store. See api.user_product.deps.
     app.state.user_product_database = None
+    app.add_exception_handler(UserDatabaseUnavailable, _user_database_unavailable)
 
     app.add_middleware(_GateMiddleware)
     app.add_middleware(

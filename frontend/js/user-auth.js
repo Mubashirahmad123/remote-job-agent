@@ -21,7 +21,8 @@
       if (response.ok) { window.location.assign('/user-onboarding.html'); return; }
       if (response.status === 429) { message('Too many attempts. Please wait before trying again.'); return; }
       var body = {}; try { body = await response.json(); } catch (_) {}
-      message(body.detail || (mode === 'signup' ? 'We could not create your account.' : 'We could not sign you in.'));
+      if (response.status === 422) { message('Enter a valid email address and your password, which has at least 12 characters.'); return; }
+      message(typeof body.detail === 'string' ? body.detail : (mode === 'signup' ? 'We could not create your account.' : 'We could not sign you in.'));
     } catch (_) { message('Cannot reach the server. Please try again.'); }
     finally { button.disabled = false; }
   });
