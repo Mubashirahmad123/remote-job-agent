@@ -420,7 +420,7 @@ Keep the damaged database for inspection by restoring under a new name.
 `0003_workspace_integrations` → `0004_lifecycle_email_outbox` →
 `0005_workspace_jobs_runs_materials` → `0006_workspace_scrape_runs` →
 `0007_workspace_cvs` → `0008_automation_tracker` → `0009_apply_safety` →
-`0010_account_deletion` (head).
+`0010_account_deletion` → `0011_job_checks` → `0012_match_digest` (head).
 
 One `upgrade` runs in one transaction. If a step fails, the whole upgrade is
 undone.
@@ -478,6 +478,8 @@ Choose the first one that fits:
 
 | Downgrade | Effect |
 |---|---|
+| `0012` → `0011` | Drops who opted in to the daily email, and its stop links stop working |
+| `0011` → `0010` | Drops the "still open?" results. The worker can check again after an upgrade |
 | `0010` → `0009` | No data lost, but **account deletion stops working** for anyone with a saved profile or job |
 | `0009` → `0008` | Drops `posting_key` and `claim_id`. A later upgrade cannot rebuild the real posting keys, so the same posting could be sent twice |
 | `0008` → `0007` | Drops the tracker, automation settings, saved answers and application history. Deletes AI keys longer than 512 characters |
