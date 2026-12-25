@@ -35,8 +35,8 @@ from api.user_product.database import UserDatabase
 from api.user_product.email_outbox import enqueue_lifecycle_email
 from api.user_product.integrations import WorkspaceIntegrationRepository
 from api.user_product.models import (
-    Account, ApplyAttempt, Base, JobApplication, JobObservation, UserCV, Workspace,
-    WorkspaceAutomation, utc_now,
+    Account, ApplyAttempt, Base, JobApplication, JobCheck, JobObservation, UserCV,
+    Workspace, WorkspaceAutomation, utc_now,
 )
 from api.user_product.profiles import WorkspaceProfileRepository
 from api.user_product.records import WorkspaceRecordsRepository, WorkspaceScrapeRepository
@@ -83,6 +83,7 @@ async def _fill(database, email):
             WorkspaceAutomation(workspace_id=space, answers_json='{"notice": "30 days"}'),
             JobApplication(workspace_id=space, job_id=job.id, notes="call back"),
             ApplyAttempt(workspace_id=space, job_id=job.id, posting_key="p", claim_id="CLAIM"),
+            JobCheck(workspace_id=space, job_id=job.id, state="open"),
         ])
     return types.SimpleNamespace(
         email=email, account=account.id, space=space, raw=raw, cv=cv_files.path_for(key), job=job.id)
@@ -345,6 +346,8 @@ def test_deletion_waits_for_an_application_being_sent(world, minutes, code):
     response = world.client(world.a).post(f"{URL}/delete", json={"password": PASSWORD})
     assert response.status_code == code
     assert world.a.cv.exists() is (code == 409)
+    minutes = -5  # let the fixture delete this account
+    asyncio.run(sending())
 
 
 def test_downloads_are_not_left_on_disk(world):

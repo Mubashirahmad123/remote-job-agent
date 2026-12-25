@@ -453,6 +453,35 @@ class JobApplication(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
 
+class JobCheck(Base):
+    """Whether one saved job is still open; observations themselves are immutable.
+
+    ``checked_at`` is when ``state`` was established. ``tried_at`` also moves on a
+    failed check, so an unreachable board is not asked again all day.
+    """
+
+    __tablename__ = "job_checks"
+    __table_args__ = (
+        CheckConstraint("state IN ('open', 'closed', 'unknown')", name="ck_job_checks_state"),
+        UniqueConstraint("workspace_id", "job_id", name="uq_job_checks_workspace_job"),
+        ForeignKeyConstraint(
+            ["workspace_id", "job_id"],
+            ["job_observations.workspace_id", "job_observations.id"],
+            ondelete="CASCADE",
+            name="fk_job_checks_job_workspace",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_text)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    state: Mapped[str] = mapped_column(String(8), nullable=False, default="unknown")
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    tried_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class ApplyAttempt(Base):
     """Durable Auto-Apply work item; one per job and per real posting.
 

@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_product import cv_files
 from api.user_product.models import (
-    Account, ApplyAttempt, Base, EvaluationRun, JobApplication, JobObservation, MatchEvidence,
-    MaterialRecord, ProfileVersion, UserCV, UserSession, Workspace, WorkspaceAutomation,
+    Account, ApplyAttempt, Base, EvaluationRun, JobApplication, JobCheck, JobObservation,
+    MatchEvidence, MaterialRecord, ProfileVersion, UserCV, UserSession, Workspace, WorkspaceAutomation,
     WorkspaceIntegration, WorkspaceScrapeRun, utc_now,
 )
 
@@ -28,6 +28,7 @@ EXPORTED = {
     "profile_versions": ProfileVersion,
     "cvs": UserCV,
     "jobs": JobObservation,
+    "job_checks": JobCheck,
     "evaluation_runs": EvaluationRun,
     "matches": MatchEvidence,
     "searches": WorkspaceScrapeRun,

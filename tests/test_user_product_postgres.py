@@ -26,6 +26,7 @@ from api.user_product.models import (
     ApplyAttempt,
     EvaluationRun,
     JobApplication,
+    JobCheck,
     JobObservation,
     LifecycleEmailOutbox,
     MatchEvidence,
@@ -62,10 +63,11 @@ def _automation_rows(workspace_id: str, job_id: str) -> list:
         WorkspaceAutomation(workspace_id=workspace_id, answers_json='{"private": "answer"}'),
         JobApplication(workspace_id=workspace_id, job_id=job_id, notes="private note"),
         ApplyAttempt(workspace_id=workspace_id, job_id=job_id, posting_key=job_id),
+        JobCheck(workspace_id=workspace_id, job_id=job_id, state="closed"),
     ]
 
 
-AUTOMATION_MODELS = (WorkspaceAutomation, JobApplication, ApplyAttempt)
+AUTOMATION_MODELS = (WorkspaceAutomation, JobApplication, ApplyAttempt, JobCheck)
 
 
 def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
@@ -97,7 +99,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     "ON profile_versions, workspace_integrations, lifecycle_email_outbox, "
                     "job_observations, evaluation_runs, match_evidence, material_records, "
                     "workspace_scrape_runs, user_cvs, workspace_automation, "
-                    "job_applications, apply_attempts TO "
+                    "job_applications, apply_attempts, job_checks TO "
                     + role_name
                 )
                 # Saving a profile version locks its workspace row (FOR UPDATE).
@@ -323,6 +325,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     (WorkspaceAutomation, {"auto_apply_enabled": True}),
                     (JobApplication, {"stage": "offer"}),
                     (ApplyAttempt, {"status": "cancelled"}),
+                    (JobCheck, {"state": "open"}),
                 ):
                     affected = await session.execute(
                         update(model).where(model.workspace_id == workspace_b.id).values(**values)
@@ -477,7 +480,9 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                             await session.flush()
 
             # A row in A's workspace cannot point at B's job either.
-            for model, extra in ((JobApplication, {}), (ApplyAttempt, {"posting_key": "other"})):
+            for model, extra in (
+                (JobApplication, {}), (ApplyAttempt, {"posting_key": "other"}), (JobCheck, {}),
+            ):
                 with pytest.raises(DBAPIError, match="foreign key"):
                     async with runtime_database.transaction(workspace_a.id) as session:
                         session.add(model(workspace_id=workspace_a.id, job_id=job_b.id, **extra))
@@ -625,7 +630,8 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                                   'user_cvs',
                                   'workspace_automation',
                                   'job_applications',
-                                  'apply_attempts'
+                                  'apply_attempts',
+                                  'job_checks'
                               )
                             """
                         )
@@ -644,6 +650,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                     "workspace_automation",
                     "job_applications",
                     "apply_attempts",
+                    "job_checks",
                 }
                 assert all(row.relrowsecurity and row.relforcerowsecurity for row in policies)
                 assert all(row.table_owner != role_name for row in policies)
@@ -660,6 +667,7 @@ def test_postgres_enforces_workspace_rls_and_clears_transaction_context():
                             f"ALTER TABLE {table} DISABLE TRIGGER {table}_immutable"
                         )
                     for table in (
+                        "job_checks",
                         "apply_attempts",
                         "job_applications",
                         "material_records",
