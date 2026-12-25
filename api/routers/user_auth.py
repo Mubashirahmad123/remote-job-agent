@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import os
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 
 from api.ratelimit import RateLimiter, client_ip
 from api.user_product.accounts import create_account_workspace
 from api.user_product.auth import (
     InvalidAccountToken, VERIFY_EMAIL, authenticate_account, find_account_workspace,
-    hash_password, issue_session, off_loop, resolve_session, revoke_account_sessions,
+    hash_password, issue_session, off_loop, password_unchanged, resolve_session, revoke_account_sessions,
     reset_password, verify_email,
 )
 from api.user_product.database import UserDatabase
@@ -59,6 +59,7 @@ def _rate_limit(
 async def signup(
     body: SignUpRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     database: UserDatabase = Depends(get_user_database),
     email_sender: LifecycleEmailSender = Depends(get_lifecycle_email_sender),
 ) -> dict:
@@ -68,13 +69,15 @@ async def signup(
     avoid turning this endpoint into an account-discovery oracle.
     """
     _rate_limit(_signup_limiter, _signup_ip_limiter, request, body.email)
+    # Hashed for every request: doing it only for new emails would show which exist.
+    password_hash = await off_loop(hash_password, body.password)
     workspace_id = None
     try:
         async with database.transaction() as session:
             existing = await find_account_workspace(session, email=body.email)
             if existing is None:
                 account, workspace = await create_account_workspace(
-                    session, email=body.email, password_hash=await off_loop(hash_password, body.password)
+                    session, email=body.email, password_hash=password_hash
                 )
                 await enqueue_lifecycle_email(
                     session,
@@ -87,8 +90,9 @@ async def signup(
         # A concurrent sign-up won. Return the same anti-enumeration response.
         pass
     if workspace_id is not None:
-        await deliver_workspace_lifecycle_emails(
-            database, email_sender, workspace_id=workspace_id
+        # After the answer, for the same reason as in the password reset below.
+        background_tasks.add_task(
+            deliver_workspace_lifecycle_emails, database, email_sender, workspace_id=workspace_id
         )
     return {"data": {"accepted": True}}
 
@@ -109,6 +113,7 @@ async def verify_email_route(
 async def request_password_reset(
     body: PasswordResetRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     database: UserDatabase = Depends(get_user_database),
     email_sender: LifecycleEmailSender = Depends(get_lifecycle_email_sender),
 ) -> dict:
@@ -130,8 +135,9 @@ async def request_password_reset(
     except IntegrityError:
         workspace_id = None  # the account was deleted meanwhile; answer as for no account
     if workspace_id is not None:
-        await deliver_workspace_lifecycle_emails(
-            database, email_sender, workspace_id=workspace_id
+        # After the answer: waiting for the mail server would show that the account exists.
+        background_tasks.add_task(
+            deliver_workspace_lifecycle_emails, database, email_sender, workspace_id=workspace_id
         )
     return {"data": {"accepted": True}}
 
@@ -163,6 +169,8 @@ async def login(
         account, workspace = authenticated
         if not account.is_email_verified:
             raise HTTPException(status_code=403, detail="Verify your email before signing in")
+        if not await password_unchanged(session, account):
+            raise HTTPException(status_code=401, detail="Invalid email or password")
         try:
             raw_session, identity = await issue_session(
                 session, account=account, workspace=workspace, ttl_hours=_session_ttl_hours()

@@ -192,7 +192,7 @@ def test_a_heading_keeps_c_sharp_and_drops_closing_marks(line, expected):
 
 @pytest.mark.parametrize("line", [
     "```" + " " * 49_000 + "!", "# a" + " " * 49_000 + "!", "*a" + " " * 49_000, "[" * 49_000,
-])
+], ids=["fence", "heading", "italic", "link"])
 def test_a_hostile_line_is_read_quickly(line):
     started = time.monotonic()
     documents._parse("resume", line)

@@ -30,7 +30,8 @@ from api.user_product.database import UserDatabase
 from api.user_product.email import UserProductEmailUnavailable
 from api.user_product.match_digest import deliver_match_digest
 from api.user_product.models import (
-    Account, AccountToken, Base, EvaluationRun, JobObservation, MatchEvidence, WorkspaceAutomation, utc_now,
+    Account, AccountToken, Base, EvaluationRun, JobCheck, JobObservation, MatchEvidence,
+    WorkspaceAutomation, utc_now,
 )
 from api.user_product.oci_email import OCIEmailSender
 from api.user_product.profiles import WorkspaceProfileRepository
@@ -318,6 +319,25 @@ def test_long_text_is_shortened(world):
     world.evaluate(title="T" * 300, company="C" * 200, fit_reasons=("R" * 5000,))
     assert world.deliver() is True
     assert len(world.sender.sent[0].text) < 1500
+
+
+def test_a_job_no_longer_listed_is_left_out(world):
+    world.switch()
+    gone, unsure = world.evaluate(title="Gone"), world.evaluate(title="Unsure")
+    world.evaluate(title="Never checked")
+    space = world.users["a"].space
+
+    async def check():
+        async with world.database.transaction(space) as session:
+            for job, state in ((gone, "closed"), (unsure, "unknown")):
+                session.add(JobCheck(
+                    workspace_id=space, job_id=job, state=state, tried_at=world.clock.now))
+
+    asyncio.run(check())
+    assert world.deliver() is True
+    [message] = world.sender.sent
+    assert message.subject == "2 new job matches"
+    assert "Gone" not in message.text and "Unsure" in message.text and "Never checked" in message.text
 
 
 # ---- failures --------------------------------------------------------------

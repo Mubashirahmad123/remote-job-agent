@@ -17,7 +17,7 @@ function apply(changes = {}) {
   };
 }
 
-function boot(responses = {}) {
+function boot(responses = {}, script = 'js/user-workflows.js') {
   const calls = [];
   const data = {
     '/jobs': [JOB, { ...JOB, id: 'j2', title: 'Clerk', apply_platform: null }],
@@ -29,13 +29,13 @@ function boot(responses = {}) {
   const { window } = dom;
   window.document.cookie = 'rja_user_csrf=token; Path=/';
   window.HTMLFormElement.prototype.reportValidity = function () { return this.checkValidity(); };
-  window.fetch = async (url, options) => {
+  window.fetch = async (url, options = {}) => {
     const path = url.slice(API.length);
-    calls.push({ path, method: options.method, headers: options.headers, body: options.body && JSON.parse(options.body) });
-    const value = options.method === 'GET' ? structuredClone(data[path]) : {};
+    calls.push({ path, method: options.method || 'GET', headers: options.headers, body: options.body && JSON.parse(options.body) });
+    const value = (options.method || 'GET') === 'GET' ? structuredClone(data[path]) : {};
     return { ok: true, status: 200, json: async () => ({ data: value }) };
   };
-  window.eval(read('js/user-workflows.js'));
+  window.eval(read(script));
   return { window, calls, $: (id) => window.document.getElementById(id), data, close: () => window.close() };
 }
 const submit = (page, form) => form.dispatchEvent(new page.window.Event('submit', { bubbles: true, cancelable: true }));
@@ -266,6 +266,26 @@ test('a follow-up that does not fit or is not saved leaves the notes alone', asy
   assert.equal(notes.readOnly, false);
   assert.equal(page.$('followUpCount').hidden, false);
   assert.equal(followButtons(page)[0].disabled, false);
+  page.close();
+});
+
+test('saved jobs say in words whether they are still open, and closed ones stay', async () => {
+  const daysAgo = (days) => { const date = new Date(); date.setDate(date.getDate() - days); return date.toISOString(); };
+  const job = (id, open_state, checked, seen) => ({
+    ...JOB, id, open_state, open_checked_at: checked === null ? null : daysAgo(checked), observed_at: daysAgo(seen),
+  });
+  const page = boot({
+    '/jobs': [job('j1', 'open', 0, 2), job('j2', 'closed', 0, 45), job('j3', 'open', 1, 30),
+      job('j4', 'open', 6, 31), job('j5', 'unknown', 0, 1), job('j6', 'unknown', null, 90)],
+    '/profile': null, '/scrapes?limit=20': [],
+  }, 'js/user-dashboard.js');
+  await waitFor(() => page.$('jobsList').children.length === 6);
+  const notes = [...page.$('jobsList').children].map((row) => row.querySelector('.ud-job-check')?.textContent ?? null);
+  assert.deepEqual(notes, [
+    'Open, checked today', 'No longer listed · First seen 45 days ago', 'Open, checked yesterday',
+    'Open, checked 6 days ago · First seen 31 days ago', null, 'First seen 90 days ago',
+  ]);
+  assert.equal(page.$('jobsList').querySelector('b'), null, 'job text is never parsed as HTML');
   page.close();
 });
 

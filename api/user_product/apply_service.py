@@ -22,6 +22,7 @@ from api.user_product.apply_browser import ApplyResult, submit_application
 from api.user_product.ats import detect_platform, posting_key
 from api.user_product.database import UserDatabase
 from api.user_product.draft_check import check_off_loop
+from api.user_product.job_checks import closed_jobs
 from api.user_product.llm import MaterialGenerator, ProviderError, workspace_provider
 from api.user_product.models import (
     ApplyAttempt,
@@ -153,6 +154,7 @@ def _suitable(settings: WorkspaceAutomation, workspace_id: str):
         .join(MatchEvidence, MatchEvidence.job_id == JobObservation.id)
         .where(
             JobObservation.workspace_id == workspace_id,
+            JobObservation.id.not_in(closed_jobs(workspace_id)),
             MatchEvidence.workspace_id == workspace_id,
             MatchEvidence.id == latest,
             MatchEvidence.eligibility.in_(allowed),

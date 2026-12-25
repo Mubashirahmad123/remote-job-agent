@@ -3,7 +3,7 @@
 The columns join workspace_automation, so its row-level security covers them.
 
 Revision ID: 0012_match_digest
-Revises: 0010_account_deletion
+Revises: 0011_job_checks
 """
 
 from alembic import op
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 
 
 revision = "0012_match_digest"
-down_revision = "0010_account_deletion"
+down_revision = "0011_job_checks"
 branch_labels = None
 depends_on = None
 

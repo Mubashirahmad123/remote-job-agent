@@ -1,8 +1,9 @@
 """Opt-in daily email with new matches, and the link that stops it.
 
 Delivery is at-most-once: the claim is committed before sending, so a crash or
-a timeout can lose one email but never repeat it. Only a failure the sender
-itself reports gives the matches back, and they wait for the next day's email.
+a timeout of ours can lose one email but not repeat it. A failure the sender
+itself reports gives the matches back for the next day's email; if the mail
+server took the message and only its answer was lost, that repeats it once.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from api.user_product.auth import STOP_MATCH_DIGEST, InvalidAccountToken, issue_
 from api.user_product.database import UserDatabase, set_workspace
 from api.user_product.email import LifecycleEmailSender
 from api.user_product.models import (
-    Account, AccountToken, JobObservation, MatchEvidence, ProfileVersion, Workspace,
+    Account, AccountToken, JobCheck, JobObservation, MatchEvidence, ProfileVersion, Workspace,
     WorkspaceAutomation, utc_now,
 )
 
@@ -76,7 +77,8 @@ async def _new_matches(
     """Return the best new matches and how many there are in total.
 
     A job is new when it first qualified after the last email. Its latest
-    evaluation under the current profile must still qualify.
+    evaluation under the current profile must still qualify. Jobs known to be
+    closed are left out.
     """
     space = settings.workspace_id
     allowed = ["pass", "unknown"] if settings.include_unknown else ["pass"]
@@ -116,6 +118,9 @@ async def _new_matches(
             MatchEvidence.workspace_id == space,
             MatchEvidence.id == latest,
             MatchEvidence.eligibility.in_(allowed),
+            JobObservation.id.not_in(
+                select(JobCheck.job_id).where(JobCheck.workspace_id == space, JobCheck.state == "closed")
+            ),
         )
         .order_by(MatchEvidence.fit_score.desc(), MatchEvidence.created_at.desc(), MatchEvidence.id)
         .limit(MAX_JOBS)

@@ -65,9 +65,10 @@ _TITLE_SENIORITY = (
 class ScrapeSourceError(RuntimeError):
     """A provider failure with a safe, non-sensitive code for run history."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, status: int | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.status = status  # the provider's HTTP status, when it answered
 
 
 def _read_json(
@@ -100,6 +101,8 @@ def _read_response(
             stream=True,
         ) as response:
             response.raise_for_status()
+            if response.status_code != 200:  # a redirect is not followed, nor is it an answer
+                raise ScrapeSourceError("source_unavailable", response.status_code)
             payload = bytearray()
             for chunk in response.iter_content(chunk_size=65536):
                 payload.extend(chunk)
@@ -108,7 +111,8 @@ def _read_response(
     except ScrapeSourceError:
         raise
     except requests.RequestException as exc:
-        raise ScrapeSourceError("source_unavailable") from exc
+        status = exc.response.status_code if exc.response is not None else None
+        raise ScrapeSourceError("source_unavailable", status) from exc
 
     return bytes(payload)
 

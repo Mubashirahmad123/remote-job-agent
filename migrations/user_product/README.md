@@ -27,7 +27,7 @@ table currently carrying an RLS policy: `profile_versions`,
 `workspace_integrations`, `lifecycle_email_outbox`, `job_observations`,
 `evaluation_runs`, `match_evidence`, `material_records`,
 `workspace_scrape_runs`, `user_cvs`, `workspace_automation`,
-`job_applications`, and `apply_attempts`. A second test signs up through the API
+`job_applications`, `apply_attempts`, and `job_checks`. A second test signs up through the API
 and runs the worker with a restricted role. The five job, run, match, and material tables use both
 `ENABLE` and `FORCE ROW LEVEL SECURITY`. The test uses a temporary runtime role
 that is neither a superuser, table owner, nor `BYPASSRLS` role; it exercises
