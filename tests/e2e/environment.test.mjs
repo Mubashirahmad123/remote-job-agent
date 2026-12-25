@@ -164,7 +164,9 @@ for (const commentStyle of [false, true]) {
         }
         ctx = await loadDashboard(api.base);
         await waitFor(() => ctx.window.JobAgent?.store?.state?.stats
-          && Object.values(ctx.window.JobAgent.store.state.loading).every((value) => !value), {
+          && Object.values(ctx.window.JobAgent.store.state.loading).every((value) => !value)
+          // Set once app.js finishes loadAll(); packages have no loading flag.
+          && ctx.window.document.getElementById('btnSyncSheets')?.dataset.wired === '1', {
           timeout: 30000, // boot path, not an assertion (see review.test.mjs note)
           label: 'dashboard boot under dummy tokenized .env',
         });
@@ -176,13 +178,6 @@ for (const commentStyle of [false, true]) {
         assertRemoved(environment.AUTH_DB_PATH);
         assertRemoved(environment.APPLY_STATE_DB_PATH);
       } finally {
-        // Flush any pending boot continuation (app.js DOMContentLoaded
-        // listeners awaiting loadAll()) before the jsdom window closes.
-        // Closing mid-continuation races it against the torn-down global
-        // and surfaced once as 'Cannot read properties of undefined
-        // (reading getElementById)' in app.js under full-suite load (only
-        // run of the day); a 300ms settle removes the race deterministically.
-        await new Promise((r) => setTimeout(r, 300));
         ctx?.window.close();
         await cleanup(api, root);
       }

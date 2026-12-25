@@ -26,7 +26,9 @@ beforeEach(async () => {
   // boot a 2s delay instead of a hook failure that sinks the whole file unit
   // (observed: CI/local full-suite hit exactly this at 10s default).
   await waitFor(() => ctx.window.JobAgent?.store?.state?.stats
-    && Object.values(ctx.window.JobAgent.store.state.loading).every((value) => !value),
+    && Object.values(ctx.window.JobAgent.store.state.loading).every((value) => !value)
+    // Set once app.js finishes loadAll(); packages have no loading flag.
+    && ctx.window.document.getElementById('btnSyncSheets')?.dataset.wired === '1',
     { timeout: 30000, label: 'stats boot' });
   posts = 0;
   reads = [];
