@@ -144,7 +144,14 @@ async def consume_account_token(
     )
     if record is None:
         raise InvalidAccountToken("Invalid account token")
-    record.used_at = now
+    claimed = await session.execute(
+        update(AccountToken)
+        .where(AccountToken.id == record.id, AccountToken.used_at.is_(None))
+        .values(used_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount == 0:  # another request used it since the read above
+        raise InvalidAccountToken("Invalid account token")
     account = await session.get(Account, record.account_id)
     if account is None:
         raise InvalidAccountToken("Invalid account token")
@@ -166,6 +173,18 @@ async def reset_password(session: AsyncSession, *, raw_token: str, new_password:
     await revoke_account_sessions(session, account_id=account.id)
     await session.flush()
     return account
+
+
+async def password_unchanged(session: AsyncSession, account: Account) -> bool:
+    """Lock the account and confirm the password that was checked is still the current one.
+
+    Checking takes time. A reset that finishes meanwhile ends every session, and must
+    not be followed by a new session for the old password.
+    """
+    current = await session.scalar(
+        select(Account.password_hash).where(Account.id == account.id).with_for_update(read=True)
+    )
+    return current == account.password_hash
 
 
 async def issue_session(
