@@ -356,8 +356,14 @@ def test_a_job_known_to_be_closed_cannot_be_approved(world, picked, state, code)
         assert world.work() == (None, [])
 
 
-def test_a_job_that_closes_after_approval_comes_back_saying_so(world):
-    attempt = _await_review(world)
+@pytest.mark.parametrize("picked", [False, True])
+def test_a_job_that_closes_after_approval_comes_back_saying_so(world, picked):
+    if picked:
+        job_id, _ = world.add_job(fit=10)
+        world.enable(review_before_send=True)
+        attempt = world.clients["a"].post(f"{AUTO}/jobs/{job_id}").json()["data"]
+    else:
+        attempt = _await_review(world)
     assert _approve(world, attempt).status_code == 202
     _close(world, attempt["job_id"])
     assert world.work() == (None, [])
@@ -615,6 +621,15 @@ def test_a_letter_typed_for_one_employer_never_reaches_another(world):
     world.add_job(url="https://boards.greenhouse.io/other/jobs/99")
     calls = world.work()[1]
     assert calls[0]["cover_letter"] == "" and calls[0]["answers"] == {"notice": "30 days"}
+
+
+def test_a_letter_saved_as_an_answer_long_ago_is_not_sent(world):
+    world.add_job()
+    world.enable()
+    world.clients["a"].put(f"{AUTO}/answers", json={"answers": {
+        "Cover letter*": "Dear Other Company", "Will you send a cover letter?": "Yes", "Notice": "30 days"}})
+    calls = world.work()[1]
+    assert calls[0]["answers"] == {"will you send a cover letter": "Yes", "notice": "30 days"}
 
 
 def test_a_yes_no_answer_about_a_letter_does_not_become_the_letter(world):

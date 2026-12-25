@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from api.user_product import cv_files
-from api.user_product.apply_browser import ApplyResult, submit_application
+from api.user_product.apply_browser import ApplyResult, submit_application, without_letters
 from api.user_product.ats import detect_platform, posting_key
 from api.user_product.database import UserDatabase
 from api.user_product.draft_check import check_off_loop
@@ -420,6 +420,8 @@ async def _next_queued(session: AsyncSession, workspace_id: str, settings: Works
             session, workspace_id, json.loads(attempt.approved_json)["cv_id"]
         ) is None:
             _back_to_review(attempt, "cv_deleted")
+        elif attempt.approved_at is not None and await is_closed(session, workspace_id, job.id):
+            _back_to_review(attempt, "job_closed")  # one the user picked always "matches"
         else:
             return attempt, job
         await session.flush()
@@ -466,7 +468,7 @@ async def _claim(database: UserDatabase, workspace_id: str) -> dict[str, Any] | 
                 approved["applicant"], approved["answers"], approved["cover_letter"])
             cv = await owned_cv(session, workspace_id, approved["cv_id"])
         else:
-            applicant, answers = json.loads(settings.applicant_json), json.loads(settings.answers_json)
+            applicant, answers = json.loads(settings.applicant_json), without_letters(json.loads(settings.answers_json))
             # A letter the user wrote for this very application comes first.
             own = json.loads(attempt.approved_json)
             letter, typed = own.get("cover_letter") or letter, own.get("typed", False)

@@ -126,6 +126,12 @@ def asks_for_letter(label: str, kind: str = "textarea") -> bool:
     return kind in _LETTER_TYPES and bool(_COVER.search(label))
 
 
+def without_letters(answers: dict[str, str]) -> dict[str, str]:
+    """Drop letters saved as answers: each was written for one employer. "Yes" and "no" stay."""
+    return {key: text for key, text in answers.items()
+            if not asks_for_letter(key) or text.casefold() in ("yes", "no")}
+
+
 class _Stop(Exception):
     def __init__(self, result: ApplyResult) -> None:
         self.result = result

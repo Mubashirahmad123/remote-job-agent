@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
-from api.user_product.apply_browser import asks_for_letter, question_key
+from api.user_product.apply_browser import asks_for_letter, question_key, without_letters
 from api.user_product import apply_service
 from api.user_product.apply_service import (
     active_cv, applied_postings, automation, awaiting_review, candidate_facts, draft_job, is_closed,
@@ -233,11 +233,6 @@ async def _owned(session, identity: SessionIdentity, attempt_id: str) -> ApplyAt
     return record
 
 
-def _without_letters(answers: dict[str, str]) -> dict[str, str]:
-    """Drop saved cover-letter answers: a review has its own letter, or none on purpose."""
-    return {key: text for key, text in answers.items() if not asks_for_letter(key)}
-
-
 @router.get("/attempts/{attempt_id}/review")
 async def review_attempt(
     attempt_id: str,
@@ -266,7 +261,7 @@ async def review_attempt(
             "fit_reasons": json.loads(match.fit_reasons_json) if match else [],
             "cv": {"id": cv.id, "filename": cv.filename} if cv else None,
             "applicant": json.loads(settings.applicant_json),
-            "answers": _without_letters(json.loads(settings.answers_json)),
+            "answers": without_letters(json.loads(settings.answers_json)),
             "cover_letter": letter,
         }
         draft = (letter, draft_job(job), "cover_letter") if letter and cv_text else None
@@ -312,7 +307,7 @@ async def approve_attempt(
         record.approved_json = json.dumps({
             "cv_id": cv.id, "cv_name": cv.filename, "cover_letter": body.cover_letter.strip(),
             "applicant": applicant,
-            "answers": _without_letters(
+            "answers": without_letters(
                 {question_key(k): v.strip() for k, v in body.answers.items() if v.strip()}
             ),
         })
