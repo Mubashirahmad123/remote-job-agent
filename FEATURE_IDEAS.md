@@ -26,7 +26,7 @@ Size: S is under a day, M a few days, L weeks, for one developer.
 | 4 | Review before sending, and a record of what was sent | career-ops, Simplify, Huntr | opt-in review, and a record of each application | M | done |
 | 5 | "Still open?", old and reposted job warnings | AIHawk, JobNavigator, career-ops | a daily check and the age of old jobs; no repost warning yet | M | mostly done |
 | 6 | Email with new matches | JobNavigator, Jobright | an opt-in daily email with a stop link | M | done |
-| 7 | Tailored CV as PDF, attached after approval | Resume-Matcher, ai-job-apply | plain text; the uploaded CV is sent | M | next |
+| 7 | Tailored CV as PDF, attached after approval | Resume-Matcher, ai-job-apply | drafts download as PDF or Word; the uploaded CV is sent | M | next |
 | 8 | CV readability and keyword report | Resume-Matcher, Jobscan | none | M | next |
 | 9 | Interview rounds, contacts, calendar file | jobsync, career-ops | one stage and notes | M | later |
 | 10 | More company boards | JobNavigator | Teamtailor added. Recruitee needs a token from each company, and SmartRecruiters' rules forbid this use | S | done, search only |
@@ -48,6 +48,23 @@ Rules for building these:
 - 6: opt-in, with a way to stop it. It needs working email delivery.
 - 7: nothing AI-written is attached without the user's approval.
 
+### To do next
+
+1. Tailored CV attached after approval (7), CV readability report (8), and the
+   repost warning missing from 5.
+2. Before real users: user database and worker in Docker, a practised backup and
+   restore, and the security gaps in `docs/USER_PRODUCT_THREAT_MODEL.md`.
+3. Try for real: draft check on real AI letters, daily email through a mail
+   server, one application with the owner's own details.
+
+Small leftovers from the features above:
+
+- An approved application never expires. Suggested: 14 days (owner to decide).
+- Edits made in the review box are not checked again; the page says so.
+- Skill gap reads "Java isn't required" as a missing skill, and does not treat
+  JS and JavaScript as the same.
+- Follow-up dates use UTC, so they can be a day off for some users.
+
 ## 3. Personal agent (`main`): ideas
 
 It already has follow-up dates, freshness in the ranking, semantic matching,
@@ -66,7 +83,8 @@ they belong on a branch from `main`.
 | 8 | Repost and old-job warning | The same job posted again for months is often not real | S |
 | 9 | Salary in one currency, with a minimum filter | Salaries are stored as free text | M |
 
-Fix before any of these, checked in the code on `main`:
+Fix before any of these. Done on branch `fix/no-invented-cv-facts`, waiting for the
+owner to merge it into `main`:
 
 - If every AI service fails and the CV's history could not be read,
   `tools/resume_generator.py` writes an invented job ("Technology Company, 2022 -
