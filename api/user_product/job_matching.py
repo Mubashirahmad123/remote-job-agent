@@ -8,6 +8,7 @@ from typing import Any
 
 from api.user_product.ats import detect_platform
 from api.user_product.eligibility import JobEligibilityFacts, evaluate_eligibility
+from api.user_product.skill_vocabulary import known_skills, skill_label
 
 
 def _fold(value: str) -> str:
@@ -24,7 +25,23 @@ def _items(*values: Any) -> set[str]:
 
 def _named_in(text: str, skills: set[str]) -> set[str]:
     """Return the skills written in the text as whole words."""
-    return {skill for skill in skills if re.search(rf"(?<!\w){re.escape(skill)}(?!\w)", text)}
+    return {
+        skill for skill in skills
+        if skill in text and re.search(rf"(?<!\w){re.escape(skill)}(?!\w)", text)
+    }
+
+
+def _skill_overlap(policy: dict[str, Any], job: dict[str, Any]) -> set[str]:
+    """Return the confirmed skills, folded, that the posting shows.
+
+    A title alone is too little evidence, so it gives no overlap.
+    """
+    profile_skills = _items(policy.get("confirmed_skills", []))
+    job_skills = _items(job.get("facts", {}).get("skills", []))
+    if not job_skills and not job.get("description"):
+        return set()
+    posting_text = f"{_fold(job.get('title', ''))} {_fold(job.get('description') or '')}"
+    return (profile_skills & job_skills) | _named_in(posting_text, profile_skills)
 
 
 def evaluate_job(policy: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
@@ -52,7 +69,6 @@ def evaluate_job(policy: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
     roles = [_fold(role) for role in policy.get("target_roles", []) if _fold(role)]
     profile_skills = _items(policy.get("confirmed_skills", []))
     job_skills = _items(facts.get("skills", []))
-    posting_text = f"{title} {_fold(job.get('description') or '')}"
     score = 0.0
     fit_reasons: list[str] = []
 
@@ -75,7 +91,7 @@ def evaluate_job(policy: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
         fit_reasons.append("Role fit is unknown because role evidence is incomplete.")
 
     if profile_skills and (job_skills or job.get("description")):
-        overlap = (profile_skills & job_skills) | _named_in(posting_text, profile_skills)
+        overlap = _skill_overlap(policy, job)
         # No posting names every skill a person has; five is a full match.
         score += 50 * min(1, len(overlap) / min(5, len(profile_skills)))
         if overlap:
@@ -160,6 +176,42 @@ def evaluate_job(policy: dict[str, Any], job: dict[str, Any]) -> dict[str, Any]:
         "fit_score": max(0, min(100, round(score))),
         "fit_reasons": fit_reasons,
     }
+
+
+def skill_gap(
+    policy: dict[str, Any], job: dict[str, Any], limit: int = 10
+) -> dict[str, list[str]]:
+    """List confirmed skills the posting shows, and skills it asks for beyond them.
+
+    "matched" is the fit score's own overlap. "missing" is a question for the
+    user, never a claim that they lack the skill, so unclear words are left out.
+    """
+    profession = policy.get("profession", "")
+    confirmed = policy.get("confirmed_skills", [])
+    overlap = _skill_overlap(policy, job)
+    matched = {_fold(skill): skill for skill in confirmed if _fold(skill) in overlap}
+
+    profile_text = " | ".join(confirmed)
+    have = {skill_label(skill, profession) for skill in confirmed}
+    have.update(known_skills(profile_text, profession, aliases=True))
+
+    observed = [skill for skill in job.get("facts", {}).get("skills") or [] if skill.strip()]
+    if job.get("source"):
+        # Board tags also hold levels, industries and perks. Keep known skills.
+        observed = [skill for skill in observed
+                    if skill_label(skill, profession) != _fold(skill)]
+    # An employer that sells a tool names it without asking for it.
+    own_products = set(known_skills(job.get("company", ""), profession))
+    text = f"{job.get('title', '')} . {job.get('description') or ''}"
+    asked = [*observed, *(label for label in known_skills(text, profession)
+                          if label not in own_products)]
+
+    missing: dict[str, str] = {}
+    for skill in asked:
+        label = skill_label(skill, profession)
+        if label not in have and not _named_in(_fold(profile_text), {_fold(skill)}):
+            missing.setdefault(label, label if label != _fold(skill) else skill)
+    return {"matched": list(matched.values())[:limit], "missing": list(missing.values())[:limit]}
 
 
 def stored_job_payload(record: Any) -> dict[str, Any]:

@@ -204,3 +204,30 @@ test('a refused deletion says why and keeps the page', async () => {
   assert.equal(page.$('deleteForm').elements.password.value, '');
   page.close();
 });
+
+test('evaluated jobs show the skill gap as plain text and hide empty lines', async (t) => {
+  const match = (id, gap) => ({ id, job_title: id, company: 'Acme', eligibility: 'pass', eligibility_reasons: [], fit_score: 60, fit_reasons: [], ...gap });
+  const data = {
+    '/jobs': [], '/profile': null, '/scrapes': [], '/runs': [{ id: 'r1', status: 'completed', created_at: '2026-12-24T00:00:00Z' }],
+    '/runs/r1/matches': [
+      match('both', { skill_gap: { matched: ['Python', 'SQL'], missing: ['<img src=x>', 'Docker'] } }),
+      match('one', { skill_gap: { matched: [], missing: ['Kafka'] } }),
+      match('none', { skill_gap: { matched: [], missing: [] } }),
+      match('old', {}),
+    ],
+  };
+  const { window } = new JSDOM(read('user-dashboard.html'), {
+    url: 'https://app.example.test/user-dashboard.html', runScripts: 'outside-only',
+  });
+  t.after(() => window.close());
+  window.fetch = async (url) => ({ ok: true, status: 200, json: async () => ({ data: data[url.slice(API.length)] ?? [] }) });
+  window.eval(read('js/user-dashboard.js'));
+  const list = window.document.getElementById('matchesList');
+  await waitFor(() => list.children.length === 4);
+  const lines = [...list.children].map((card) => [...card.querySelectorAll('summary .ud-match-title > span')].slice(1).map((node) => node.textContent));
+  assert.deepEqual(lines, [
+    ['You have: Python, SQL', 'Not in your profile: <img src=x>, Docker'],
+    ['Not in your profile: Kafka'], [], [],
+  ]);
+  assert.equal(list.querySelector('img'), null, 'skill text is never parsed as HTML');
+});
