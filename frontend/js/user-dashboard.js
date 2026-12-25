@@ -172,7 +172,7 @@
     var notes = [];
     var checked = daysSince(job.open_checked_at);
     var seen = daysSince(job.observed_at);
-    if (job.open_state === 'closed') notes.push('Closed');
+    if (job.open_state === 'closed') notes.push('No longer listed');
     if (job.open_state === 'open' && checked !== null) {
       notes.push('Open, checked ' + (checked === 0 ? 'today' : checked === 1 ? 'yesterday' : checked + ' days ago'));
     }

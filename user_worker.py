@@ -86,10 +86,10 @@ async def run_once(database: UserDatabase, *, sender=None, custody=None,
         if outcome:
             print(f"[user-worker] application attempt: {outcome}", flush=True)
 
-    unanswered: set[str] = set()  # job board hosts, for this turn only
+    checks = job_checks.Turn()
 
     async def check(workspace_id: str) -> None:
-        await job_checks.recheck_jobs(database, workspace_id, unanswered)
+        await job_checks.recheck_jobs(database, workspace_id, checks)
 
     async def scrape(workspace_id: str) -> None:
         await _daily_scrape(

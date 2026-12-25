@@ -282,7 +282,7 @@ test('saved jobs say in words whether they are still open, and closed ones stay'
   await waitFor(() => page.$('jobsList').children.length === 6);
   const notes = [...page.$('jobsList').children].map((row) => row.querySelector('.ud-job-check')?.textContent ?? null);
   assert.deepEqual(notes, [
-    'Open, checked today', 'Closed · First seen 45 days ago', 'Open, checked yesterday',
+    'Open, checked today', 'No longer listed · First seen 45 days ago', 'Open, checked yesterday',
     'Open, checked 6 days ago · First seen 31 days ago', null, 'First seen 90 days ago',
   ]);
   assert.equal(page.$('jobsList').querySelector('b'), null, 'job text is never parsed as HTML');

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 import types
 from datetime import timedelta
 
@@ -56,6 +57,18 @@ class Response:
         yield self._body
 
 
+BOARDS = {
+    "https://boards-api.greenhouse.io/v1/boards/acme": {"name": "Acme", "content": ""},
+    "https://api.lever.co/v0/postings/acme?mode=json&limit=1": [{"id": OTHER}],
+}
+
+
+def _gone(url):
+    """The posting is gone, but its company's board still answers."""
+    board = BOARDS.get(url.replace("Acme", "acme"))
+    return Response(404) if board is None else Response(payload=board)
+
+
 @pytest.fixture
 def http(monkeypatch):
     """Answer every request with ``http.answer`` and record what was asked."""
@@ -95,9 +108,21 @@ def test_an_open_posting_is_asked_for_on_a_fixed_host(http, url, asked):
 
 @pytest.mark.parametrize("url", [GREENHOUSE, LEVER])
 @pytest.mark.parametrize("status", [404, 410])
-def test_a_missing_posting_is_closed(http, url, status):
-    http.answer = Response(status)
+def test_a_posting_missing_from_a_live_board_is_closed(http, url, status):
+    http.answer = lambda asked: _gone(asked) if _gone(asked).status_code == 200 else Response(status)
     assert job_checks.check_posting(url) == "closed"
+
+
+@pytest.mark.parametrize("url", [GREENHOUSE, LEVER])
+@pytest.mark.parametrize("board", [
+    Response(404), Response(410), Response(302, body=b""), Response(403), Response(429), Response(500),
+    Response(payload=[]), Response(payload={}), Response(body=b"<html>"), requests.Timeout("slow"),
+], ids=lambda value: getattr(value, "status_code", "timeout"))
+def test_a_missing_posting_is_unknown_unless_its_board_answers(http, url, board):
+    """A renamed or removed board makes every one of its postings a 404."""
+    http.answer = lambda asked: Response(404) if _gone(asked).status_code == 404 else board
+    assert job_checks.check_posting(url) == "unknown"
+    assert len(http.calls) == 2
 
 
 @pytest.mark.parametrize(("url", "payload"), [
@@ -230,11 +255,11 @@ def _link(number):
 
 
 def _asked(http):
-    return [int(url.rsplit("/", 1)[1]) for url, _ in http.calls]
+    return [int(url.rsplit("/", 1)[1]) for url, _ in http.calls if "/jobs/" in url]
 
 
 def test_a_turn_checks_five_newest_matches_and_each_only_once_a_day(world, http):
-    http.answer = Response(404)
+    http.answer = _gone
     world.add_job(_link(100))  # never evaluated, so last
     for number in range(1, 8):
         world.add_job(_link(number), matched=number)
@@ -244,7 +269,9 @@ def test_a_turn_checks_five_newest_matches_and_each_only_once_a_day(world, http)
     world.turn()
     assert _asked(http)[5:] == [6, 7, 100]
     world.turn()
-    assert len(http.calls) == 8
+    assert len(_asked(http)) == 8
+    # The board itself is confirmed once in each of the two turns that asked.
+    assert len(http.calls) == 10
     assert {row.state for row in world.rows().values()} == {"closed"}
 
 
@@ -312,14 +339,14 @@ def test_no_transaction_is_open_while_a_site_is_asked(world, http, monkeypatch):
         return Counted()
 
     monkeypatch.setattr(world.database, "transaction", transaction)
-    http.answer = lambda _url: during.append(depth[0]) or Response(404)
+    http.answer = lambda url: during.append(depth[0]) or _gone(url)
     world.turn()
-    assert during == [0]
+    assert during == [0, 0]
 
 
 def test_workspaces_are_separate_and_one_failure_stops_no_one(world, http, monkeypatch):
     mine, theirs = world.add_job(_link(1)), world.add_job(_link(1), "b")
-    http.answer = Response(404)
+    http.answer = _gone
     original = job_checks.due_jobs
 
     async def due_jobs(session, workspace_id):
@@ -353,13 +380,13 @@ def test_a_host_that_does_not_answer_is_skipped_for_the_rest_of_the_turn(world, 
     slow = [world.add_job(_link(number), matched=number) for number in (1, 2)]
     other = world.add_job(LEVER, matched=3)
     theirs = [world.add_job(_link(3), "b"), world.add_job(LEVER, "b")]
-    http.answer = lambda url: failure if "greenhouse" in url else Response(404)
+    http.answer = lambda url: failure if "greenhouse" in url else _gone(url)
     world.turn()
     assert sum("greenhouse" in url for url, _ in http.calls) == 1
     assert {key: row.state for key, row in world.rows().items()} == {slow[0]: "unknown", other: "closed"}
     assert list(world.rows("b")) == [theirs[1]]
     # A skipped job was not tried, so the next turn asks for it.
-    http.answer = Response(404)
+    http.answer = _gone
     world.turn()
     assert world.rows()[slow[1]].state == "closed" and world.rows("b")[theirs[0]].state == "closed"
 
@@ -367,7 +394,7 @@ def test_a_host_that_does_not_answer_is_skipped_for_the_rest_of_the_turn(world, 
 def test_a_host_that_refuses_is_still_asked_for_other_jobs(world, http):
     for number in (1, 2):
         world.add_job(_link(number), matched=number)
-    http.answer = lambda url: Response(500) if url.endswith("/1") else Response(404)
+    http.answer = lambda url: Response(500) if url.endswith("/1") else _gone(url)
     world.turn()
     assert _asked(http) == [1, 2]
 
@@ -386,9 +413,46 @@ def test_checks_never_delay_anyones_application(world, http, monkeypatch):
     monkeypatch.setenv("USER_AUTO_APPLY_ENABLED", "true")
     monkeypatch.setattr(user_worker, "queue_matches", queue)
     monkeypatch.setattr(user_worker, "run_next_attempt", apply)
-    http.answer = lambda _url: order.append("check") or Response(404)
+    http.answer = lambda url: order.append("check") or _gone(url)
     world.turn()
-    assert order == ["apply", "apply", "check", "check"]
+    assert order == ["apply"] * 2 + ["check"] * 4
+
+
+def test_a_host_that_says_slow_down_is_skipped_for_the_rest_of_the_turn(world, http):
+    for number in (1, 2):
+        world.add_job(_link(number), matched=number)
+    world.add_job(_link(3), "b")
+    http.answer = Response(429)
+    world.turn()
+    assert _asked(http) == [1]
+
+
+def test_the_check_step_has_a_time_budget_for_all_workspaces(world, http, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(job_checks, "monotonic", lambda: clock[0], raising=False)
+    for number in range(1, 6):
+        world.add_job(_link(number), matched=number)
+    theirs = world.add_job(_link(9), "b")
+
+    def slow(url):
+        clock[0] += 25
+        return Response(payload={"id": int(url.rsplit("/", 1)[1])})
+
+    http.answer = slow
+    world.turn()
+    assert _asked(http) == [1, 2, 3]  # started at 0, 25 and 50 seconds
+    assert len(world.rows()) == 3 and world.rows("b") == {}
+    world.turn()
+    assert _asked(http)[3:] == [4, 5, 9]
+    assert world.rows("b")[theirs].state == "open"
+
+
+def test_a_board_that_drips_is_cut_off_by_the_budget(world, monkeypatch):
+    job_id = world.add_job(_link(1))
+    monkeypatch.setattr(job_checks, "SECONDS_PER_TURN", 0.2, raising=False)
+    monkeypatch.setattr(job_checks, "check_posting", lambda *_: time.sleep(1) or "closed")
+    world.turn()
+    assert world.rows()[job_id].state == "unknown"
 
 
 # ---- Auto-Apply and the API -----------------------------------------------

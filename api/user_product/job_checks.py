@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import re
 from datetime import datetime, timedelta
+from time import monotonic
 from typing import Any, NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
@@ -24,6 +25,7 @@ from api.user_product.models import (
 from api.user_product.scraper_adapters import ScrapeSourceError, _read_json
 
 CHECKS_PER_TURN = 5
+SECONDS_PER_TURN = 60  # for all workspaces together
 RECHECK_AFTER = timedelta(hours=24)
 
 _UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
@@ -36,6 +38,12 @@ _POSTINGS = {
     "greenhouse": "https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{id}",
     "lever": "https://api.lever.co/v0/postings/{slug}/{id}",
     "lever_eu": "https://api.eu.lever.co/v0/postings/{slug}/{id}",
+}
+# A renamed or removed board also answers 404 for each posting, so it is confirmed.
+_CONFIRM = {
+    "greenhouse": "https://boards-api.greenhouse.io/v1/boards/{slug}",
+    "lever": "https://api.lever.co/v0/postings/{slug}?mode=json&limit=1",
+    "lever_eu": "https://api.eu.lever.co/v0/postings/{slug}?mode=json&limit=1",
 }
 _BOARDS = {
     "ashby": ("https://api.ashbyhq.com/posting-api/job-board/{slug}", "id"),
@@ -77,36 +85,67 @@ def posting_target(url: str | None) -> Target | None:
     return Target(platform, slug, posting_id, ".eu." in (parsed.hostname or ""))
 
 
+class Turn:
+    """What one worker turn shares between workspaces: silent hosts and the time left."""
+
+    def __init__(self) -> None:
+        self.down: set[str] = set()
+        self._ends: float | None = None
+
+    def seconds_left(self) -> float:
+        """Count from the first call, because other steps run before the checks."""
+        if self._ends is None:
+            self._ends = monotonic() + SECONDS_PER_TURN
+        return self._ends - monotonic()
+
+
+def _region(target: Target) -> str:
+    return "lever_eu" if target.platform == "lever" and target.eu else target.platform
+
+
 def _address(target: Target) -> str:
     if target.platform in _BOARDS:
         return _BOARDS[target.platform][0].format(slug=target.slug)
-    key = "lever_eu" if target.platform == "lever" and target.eu else target.platform
-    return _POSTINGS[key].format(slug=target.slug, id=target.posting_id)
+    return _POSTINGS[_region(target)].format(slug=target.slug, id=target.posting_id)
 
 
 def _host(target: Target) -> str:
     return urlsplit(_address(target)).netloc
 
 
-def _read(target: Target, down: set[str], **options: Any) -> Any:
-    """Read the target's address, noting a host that gave no answer at all."""
+def _read(target: Target, down: set[str], url: str | None = None, **options: Any) -> Any:
+    """Read ``url`` or the target's address, noting a host that is silent or says 429."""
     try:
-        return _read_json(_address(target), **options)
+        return _read_json(url or _address(target), **options)
     except ScrapeSourceError as exc:
-        if exc.status is None and isinstance(exc.__cause__, requests.RequestException):
+        silent = exc.status is None and isinstance(exc.__cause__, requests.RequestException)
+        if silent or exc.status == 429:
             down.add(_host(target))
         raise
 
 
-def _check_one(target: Target, down: set[str]) -> str:
-    """Ask for exactly this posting."""
+def _board_answers(target: Target, down: set[str]) -> bool:
+    try:
+        payload = _read(target, down, _CONFIRM[_region(target)].format(slug=target.slug))
+    except ScrapeSourceError:
+        return False
+    if target.platform == "greenhouse":
+        return isinstance(payload, dict) and bool(payload.get("name"))
+    return isinstance(payload, list) and bool(payload)
+
+
+def _check_one(target: Target, boards: dict[tuple[str, str], Any], down: set[str]) -> str:
+    """Ask for exactly this posting, and for its board when the posting is missing."""
     try:
         payload = _read(target, down)
     except ScrapeSourceError as exc:
         # Greenhouse's EU boards may be missing from the main API while still open.
-        if exc.status in (404, 410) and not (target.platform == "greenhouse" and target.eu):
-            return "closed"
-        return "unknown"
+        if exc.status not in (404, 410) or (target.platform == "greenhouse" and target.eu):
+            return "unknown"
+        key = (_region(target), target.slug)
+        if key not in boards:
+            boards[key] = _board_answers(target, down)
+        return "closed" if boards[key] else "unknown"
     found = payload.get("id") if isinstance(payload, dict) else None
     return "open" if str(found).casefold() == target.posting_id.casefold() else "unknown"
 
@@ -134,15 +173,15 @@ def check_posting(
 ) -> str:
     """Return ``open``, ``closed`` or ``unknown``.
 
-    ``boards`` reuses lists already read; ``down`` collects hosts that did not answer.
+    ``boards`` reuses boards already read; ``down`` collects hosts to leave alone.
     """
+    boards = {} if boards is None else boards
     down = set() if down is None else down
     target = posting_target(url)
     if target is None:
         return "unknown"
     if target.platform in _POSTINGS:
-        return _check_one(target, down)
-    boards = {} if boards is None else boards
+        return _check_one(target, boards, down)
     key = (target.platform, target.slug)
     if key not in boards:
         boards[key] = _board_ids(target, down)
@@ -200,12 +239,14 @@ async def due_jobs(session: AsyncSession, workspace_id: str) -> list[tuple[str, 
     return due
 
 
-async def recheck_jobs(database: UserDatabase, workspace_id: str, down: set[str]) -> None:
+async def recheck_jobs(database: UserDatabase, workspace_id: str, turn: Turn) -> None:
     """Check a few jobs. No transaction is open while a board is being asked.
 
-    ``down`` is shared by every workspace in one worker turn, so a host that hangs
-    costs one wait. Its other jobs stay due and are tried on a later turn.
+    ``turn`` is shared by every workspace, so a host that hangs costs one wait and
+    the whole step has one time budget. Jobs not reached stay due for a later turn.
     """
+    if turn.seconds_left() <= 0:
+        return
     async with database.transaction(workspace_id) as session:
         due = await due_jobs(session, workspace_id)
     if not due:
@@ -213,14 +254,22 @@ async def recheck_jobs(database: UserDatabase, workspace_id: str, down: set[str]
     boards: dict[tuple[str, str], Any] = {}
     results: dict[str, str] = {}
     for job_id, url in due:
-        if _host(posting_target(url)) in down:
+        if _host(posting_target(url)) in turn.down:
             continue
+        seconds = turn.seconds_left()
+        if seconds <= 0:
+            break
         try:
-            results[job_id] = await asyncio.to_thread(check_posting, url, boards, down)
+            # The request's own timeouts restart with every byte; this one does not.
+            results[job_id] = await asyncio.wait_for(
+                asyncio.to_thread(check_posting, url, boards, turn.down), seconds
+            )
         except Exception as exc:
             # Recorded as tried, so one odd posting cannot hold up the others.
             print(f"[user-worker] posting check failed: {type(exc).__name__}", flush=True)
             results[job_id] = "unknown"
+    if not results:
+        return
     now = utc_now()
     async with database.transaction(workspace_id) as session:
         saved = {row.job_id: row for row in await session.scalars(
