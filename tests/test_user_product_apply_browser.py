@@ -49,7 +49,7 @@ def run(tmp_path, monkeypatch):
     monkeypatch.setattr(apply_browser, "_final_url", lambda url: url)
     monkeypatch.setattr(apply_browser, "assert_navigable_url", lambda *a, **k: None)
 
-    def attempt(extra="", after=CONFIRM, answers=None, allow=True, status=200, url=URL):
+    def attempt(extra="", after=CONFIRM, answers=None, allow=True, status=200, url=URL, written=None):
         log = {"clicks": 0, "sent": [], "elsewhere": []}
 
         def answer(route):
@@ -68,7 +68,7 @@ def run(tmp_path, monkeypatch):
 
         result = submit_application(
             url, applicant=APPLICANT, answers=answers or {}, cv_path=cv,
-            cover_letter="Dear team", before_click=before_click,
+            cover_letter="Dear team", before_click=before_click, written=written,
             prepare_context=lambda context: context.route("**/*", answer),
         )
         return result, log
@@ -279,3 +279,13 @@ def test_redirect_to_an_internal_address_is_never_opened(monkeypatch, tmp_path):
                                 cover_letter="", before_click=lambda: False)
     assert (result.status, result.reason) == ("needs_user", "manual_site")
     assert asked == [URL]
+
+
+def test_what_was_written_on_the_form_is_reported(run):
+    written = {}
+    result, _ = run('<label for="n">Notice period?*</label><input id="n" required>',
+                    answers={"notice period": "30 days", "never asked": "secret"}, written=written)
+    assert result.status == "submitted"
+    assert written["answers"] == {"Notice period?*": "30 days"}
+    assert APPLICANT["email"] in written["applicant"].values()
+    assert "secret" not in str(written)

@@ -178,8 +178,11 @@ def _decline_cookies(page) -> None:
         button.first.click()
 
 
-def _fill_form(page, *, applicant, answers, cv_path: Path, cover_letter: str) -> None:
-    """Fill everything that is known; raise _Stop when the user must answer."""
+def _fill_form(page, *, applicant, answers, cv_path: Path, cover_letter: str, written: dict[str, Any]) -> None:
+    """Fill everything that is known; raise _Stop when the user must answer.
+
+    ``written`` collects each value put on the form, under the form's own label.
+    """
     fields = page.evaluate(_FIELDS_JS)
     locate = lambda item: page.locator(f"[data-rja-field='{item['id']}']")
 
@@ -206,6 +209,14 @@ def _fill_form(page, *, applicant, answers, cv_path: Path, cover_letter: str) ->
             raise _Stop(ApplyResult("needs_user", "unreadable_question"))
         questions.setdefault(question_key(label), {"label": label[:300], "type": kind, "options": options[:60]})
 
+    def took(label: str, value: str) -> None:
+        if answers.get(question_key(label)):
+            written["answers"][label[:300]] = value
+        elif _detail(label, applicant):
+            written["applicant"][label[:300]] = value
+        else:
+            written["cover_letter"] = value
+
     groups: dict[str, list[dict[str, Any]]] = {}
     filled: list[tuple[Any, str]] = []
     for item in fields:
@@ -226,6 +237,7 @@ def _fill_form(page, *, applicant, answers, cv_path: Path, cover_letter: str) ->
         if item["type"] == "yesno":
             if value.casefold() in ("yes", "no"):
                 locator.get_by_role("button", name=value, exact=False).click()
+                took(label, value)
             else:
                 ask(label, "yesno", item["options"])
             continue
@@ -233,10 +245,13 @@ def _fill_form(page, *, applicant, answers, cv_path: Path, cover_letter: str) ->
             option = next((o for o in item["options"] if o.casefold() == value.strip().casefold()), None)
             if option is not None:
                 locator.select_option(label=option)
+                took(label, option)
             elif item["required"]:
                 ask(label, "select", item["options"])
         elif item["combobox"]:
-            if not _choose_option(page, locator, value) and item["required"]:
+            if _choose_option(page, locator, value):
+                took(label, value)
+            elif item["required"]:
                 ask(label, "select", _option_texts(page, locator))
         else:
             try:
@@ -247,6 +262,7 @@ def _fill_form(page, *, applicant, answers, cv_path: Path, cover_letter: str) ->
                     ask(label, item["type"], [])
                 continue
             filled.append((locator, value))
+            took(label, value)
 
     for members in groups.values():
         title = members[0]["group"] or (members[0]["label"] if len(members) == 1 else "")
@@ -257,12 +273,15 @@ def _fill_form(page, *, applicant, answers, cv_path: Path, cover_letter: str) ->
         if single:
             if wanted == {"yes"}:
                 locate(members[0]).check(force=True)
+                took(title, "Yes")
             elif members[0]["required"] or (not wanted and _CONSENT.search(title)):
                 ask(title, "choice", options)
             continue
         chosen = [item for item in members if item["label"].casefold() in wanted]
         for item in chosen:
             locate(item).check(force=True)
+        if chosen:
+            took(title, ", ".join(item["label"] for item in chosen))
         if not chosen and any(item["required"] for item in members):
             kind = "choices" if members[0]["type"] == "checkbox" else "choice"
             ask(title, kind, options)
@@ -320,10 +339,12 @@ def submit_application(
     cv_path: Path,
     cover_letter: str,
     before_click: Callable[[], bool],
+    written: dict[str, Any] | None = None,
     prepare_context: Callable[[Any], None] | None = None,
 ) -> ApplyResult:
     """Run one attempt. ``before_click`` must durably record that a click follows.
 
+    ``written``, when given, holds the values on the form by the time it is called.
     Once it has returned True the application may have been sent, so every
     outcome that is not a visible confirmation is ``unconfirmed``.
     """
@@ -371,8 +392,11 @@ def submit_application(
                 _decline_cookies(page)
                 if not _on_apply_host(page.url):
                     return ApplyResult("needs_user", "manual_site")
+                on_form: dict[str, Any] = {"applicant": {}, "answers": {}, "cover_letter": ""}
                 _fill_form(page, applicant=applicant, answers=answers,
-                           cv_path=cv_path, cover_letter=cover_letter)
+                           cv_path=cv_path, cover_letter=cover_letter, written=on_form)
+                if written is not None:
+                    written.update(on_form)
                 if page.evaluate(_CHALLENGE_JS):
                     return ApplyResult("needs_user", "captcha")
                 button = page.get_by_role("button", name=_SUBMIT)

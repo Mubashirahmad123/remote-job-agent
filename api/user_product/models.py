@@ -407,6 +407,8 @@ class WorkspaceAutomation(Base):
     auto_apply_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     daily_scrape_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     include_unknown: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Off by the owner's decision: Auto-Apply may send without asking.
+    review_before_send: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     daily_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
     min_fit_score: Mapped[int] = mapped_column(Integer, nullable=False, default=70)
     applicant_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
@@ -454,13 +456,17 @@ class ApplyAttempt(Base):
 
     ``submitting`` is committed before the submit click. An attempt found there
     after a crash becomes ``unconfirmed`` and is never retried by the worker.
+
+    ``approved_json`` is the exact version the user approved; it counts only while
+    ``approved_at`` is set. ``sent_json`` is written with the click and is the
+    record of what the employer received.
     """
 
     __tablename__ = "apply_attempts"
     __table_args__ = (
         CheckConstraint(
             "status IN ('queued', 'running', 'submitting', 'submitted', 'needs_user', "
-            "'failed', 'unconfirmed', 'cancelled')",
+            "'failed', 'unconfirmed', 'cancelled', 'awaiting_review')",
             name="ck_apply_attempts_status",
         ),
         UniqueConstraint("workspace_id", "job_id", name="uq_apply_attempts_workspace_job"),
@@ -488,5 +494,8 @@ class ApplyAttempt(Base):
     tries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     clicked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    sent_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)

@@ -303,6 +303,7 @@
           <button class="ud-primary" type="submit">Add to queue</button>
         </form>
         <p id="attemptsStatus" class="ud-status" role="status" aria-live="polite"></p>
+        <div id="reviewList" class="ud-rows"></div>
         <div id="attemptsList" class="ud-rows"></div>
       </section>
       <section class="ud-section" aria-labelledby="applySettingsTitle">
@@ -327,6 +328,7 @@
             <label><input type="checkbox" name="daily_scrape_enabled"> Search for new jobs once a day</label>
             <label><input type="checkbox" name="include_unknown"> Also apply when eligibility is unknown</label>
             <label><input type="checkbox" name="auto_apply_enabled"> Apply automatically to matching jobs</label>
+            <label><input type="checkbox" name="review_before_send"> Ask me before sending each application</label>
             <label id="authorizeRow" hidden><input type="checkbox" name="authorize_submission"> I allow this to send real applications in my name, with my active CV</label>
           </fieldset>
           <p id="applyFormStatus" class="ud-status" role="status" aria-live="polite"></p>
@@ -363,6 +365,6 @@
     </main>
   </div>
   <script src="js/user-dashboard.js?v=20261224"></script>
-  <script src="js/user-workflows.js?v=20261224"></script>
+  <script src="js/user-workflows.js?v=20261225"></script>
 </body>
 </html>

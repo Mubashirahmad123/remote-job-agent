@@ -238,6 +238,8 @@ class AutomationRequest(BaseModel):
     auto_apply_enabled: bool
     daily_scrape_enabled: bool
     include_unknown: bool = False
+    # None (an older page) keeps the saved choice, so it is never switched off by accident.
+    review_before_send: bool | None = None
     daily_limit: int = Field(default=5, ge=1, le=25)
     min_fit_score: int = Field(default=70, ge=0, le=100)
     applicant: ApplicantDetails
@@ -266,6 +268,14 @@ class ApplyAnswersRequest(BaseModel):
         if any(not key.strip() or len(key) > 300 or len(text) > 5000 for key, text in value.items()):
             raise ValueError("each answer needs a question and at most 5000 characters")
         return value
+
+
+class ApproveApplicationRequest(ApplyAnswersRequest):
+    """Everything the user saw and approved for one application."""
+
+    cv_id: str = Field(min_length=1, max_length=36)
+    cover_letter: str = Field(default="", max_length=50000)
+    applicant: ApplicantDetails
 
 
 class DeleteAccountRequest(BaseModel):

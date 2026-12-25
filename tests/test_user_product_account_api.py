@@ -82,7 +82,8 @@ async def _fill(database, email):
                    content_type="application/pdf", size_bytes=4, extracted_text=f"CV of {email}"),
             WorkspaceAutomation(workspace_id=space, answers_json='{"notice": "30 days"}'),
             JobApplication(workspace_id=space, job_id=job.id, notes="call back"),
-            ApplyAttempt(workspace_id=space, job_id=job.id, posting_key="p", claim_id="CLAIM"),
+            ApplyAttempt(workspace_id=space, job_id=job.id, posting_key="p", claim_id="CLAIM",
+                         approved_json='{"cover_letter": "approved"}', sent_json='{"cv_name": "cv.pdf"}'),
         ])
     return types.SimpleNamespace(
         email=email, account=account.id, space=space, raw=raw, cv=cv_files.path_for(key), job=job.id)
@@ -184,6 +185,9 @@ def test_download_holds_this_users_data_and_no_secrets(world):
     assert all(data[section] for section in account_data.EXPORTED)
     assert data["profile_versions"][0]["policy"] == {"owner": world.a.email}
     assert data["automation"][0]["answers"] == {"notice": "30 days"}
+    assert data["automation"][0]["review_before_send"] is False
+    assert data["applications"][0]["approved"] == {"cover_letter": "approved"}
+    assert data["applications"][0]["sent"] == {"cv_name": "cv.pdf"}
     for private in (world.b.email, world.b.space, "CIPHERTEXT", "CLAIM", "argon2", "token_hash"):
         assert private not in raw
 

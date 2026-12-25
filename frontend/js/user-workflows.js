@@ -20,10 +20,14 @@
     site_error: 'The job site returned an error.',
     form_not_found: 'No application form was found.',
     cancelled: 'Stopped before anything was sent.',
+    skipped: 'You skipped this job. It will not be sent.',
+    cv_deleted: 'Not sent: the CV you approved was deleted. Check the CV shown now, then approve again.',
+    match_changed: 'Not sent: this job no longer matches your profile or settings. Skip it, or evaluate it again.',
     already_applied: 'You marked this job as applied, so nothing was sent.',
     unsafe_url: 'This link is not safe to open.'
   };
-  var LABELS = {queued: 'Waiting', running: 'Filling the form', submitting: 'Sending', submitted: 'Sent', needs_user: 'Needs you', failed: 'Not sent', unconfirmed: 'Not confirmed', cancelled: 'Cancelled'};
+  var DETAILS = {first_name: 'First name', last_name: 'Last name', full_name: 'Full name', email: 'Email', phone: 'Phone', location: 'City', country: 'Country', linkedin: 'LinkedIn', github: 'GitHub', website: 'Website'};
+  var LABELS = {awaiting_review: 'Needs your review', queued: 'Waiting', running: 'Filling the form', submitting: 'Sending', submitted: 'Sent', needs_user: 'Needs you', failed: 'Not sent', unconfirmed: 'Not confirmed', cancelled: 'Cancelled'};
   var jobs = [];
   var settings = null;
   var pollTimer = null;
@@ -243,13 +247,13 @@
         : 'Off. Turn it on in the settings below.';
     }
     if (!data.server_enabled) return 'On for your account, but applications are paused on this server. Nothing will be sent.';
-    return 'On. ' + data.sent_today + ' of ' + data.daily_limit + ' applications used today.';
+    return 'On. ' + (data.review_before_send ? 'Nothing is sent until you approve it. ' : '') + data.sent_today + ' of ' + data.daily_limit + ' applications used today.';
   }
   function fillSettings(data) {
     var form = byId('applyForm').elements;
     Object.keys(data.applicant).forEach(function (name) { if (form[name]) form[name].value = data.applicant[name]; });
     ['daily_limit', 'min_fit_score'].forEach(function (name) { form[name].value = data[name]; });
-    ['daily_scrape_enabled', 'include_unknown', 'auto_apply_enabled'].forEach(function (name) { form[name].checked = data[name]; });
+    ['daily_scrape_enabled', 'include_unknown', 'auto_apply_enabled', 'review_before_send'].forEach(function (name) { form[name].checked = Boolean(data[name]); });
     form.company_boards.value = data.company_boards.join('\n');
     syncConsent();
   }
@@ -329,6 +333,139 @@
     });
     return form;
   }
+  function facts(title, values, empty) {
+    var section = make('div');
+    section.appendChild(make('h3', '', title));
+    var names = Object.keys(values).filter(function (name) { return values[name]; });
+    var list = make('dl');
+    names.forEach(function (name) { list.append(make('dt', '', DETAILS[name] || name), make('dd', '', values[name])); });
+    section.appendChild(names.length ? list : make('p', '', empty));
+    return section;
+  }
+  var LETTERS = {
+    ready: 'Read every line and correct anything that is not true. ',
+    preparing: 'Your letter is not written yet. Check again in a minute, or write your own. ',
+    failed: 'The letter could not be written. Write your own, or send none. ',
+    no_key: 'No letter was written because you have no AI key. Add one in Settings, or write your own. ',
+    no_evaluation: 'No letter was written because this job has not been evaluated. Write your own, or send none. '
+  };
+  /** Everything the user should know about the letter before approving it. */
+  function letterNotice(letter) {
+    var notice = make('div');
+    notice.appendChild(make('p', '', (LETTERS[letter.state] || '') + 'It is sent only if the form asks for one. Leave it empty to send none.'));
+    if (letter.warnings.length) {
+      var list = make('ul');
+      letter.warnings.forEach(function (warning) { list.appendChild(make('li', '', warning)); });
+      notice.append(make('h3', '', 'Check before you approve'), list);
+    }
+    return notice;
+  }
+  function reviewBody(attempt, data, letterText, status, reload) {
+    var path = '/auto-apply/attempts/' + encodeURIComponent(attempt.id);
+    var body = make('div');
+    var why = make('div');
+    why.appendChild(make('h3', '', 'Why this job'));
+    why.appendChild(make('p', '', data.fit_score === null
+      ? 'This job has not been evaluated.' : 'Fit score ' + data.fit_score + '. Eligibility: ' + data.eligibility + '.'));
+    var reasons = make('ul');
+    data.fit_reasons.concat(data.eligibility_reasons).forEach(function (reason) { reasons.appendChild(make('li', '', reason)); });
+    if (reasons.children.length) why.appendChild(reasons);
+    body.append(why,
+      facts('CV', {File: data.cv && data.cv.filename}, 'No active CV. Choose one in the CV & Resume Studio.'),
+      facts('Your details', data.applicant, 'No details saved. Add them in the settings below.'),
+      facts('Saved answers', data.answers, 'None yet. If the form asks something new, it stops and asks you.'));
+    if (Object.keys(data.answers).length) body.appendChild(make('p', '', 'Only answers to questions the form asks are sent.'));
+    var field = make('label', 'ua-field');
+    var letter = make('textarea');
+    letter.rows = 8;
+    letter.maxLength = 50000;
+    letter.value = letterText === undefined ? data.cover_letter : letterText;
+    field.append(make('span', '', 'Cover letter'), letter);
+    body.append(field, letterNotice(data.letter));
+    if (data.letter.state === 'preparing') {
+      body.appendChild(button('Check again', 'Check again for the letter to ' + jobName(attempt), function (event) {
+        during(event.currentTarget, status, '', function () { return reload(letter.value || undefined); });
+      }));
+    }
+    var approve = make('button', 'ud-primary', 'Approve and send');
+    approve.type = 'button';
+    approve.setAttribute('aria-label', 'Approve and send: ' + jobName(attempt));
+    approve.disabled = !data.cv;
+    approve.addEventListener('click', function () {
+      during(approve, status, 'Approving…', async function () {
+        try {
+          await call(path + '/approve', 'POST', {
+            cv_id: data.cv.id, cover_letter: letter.value, applicant: data.applicant, answers: data.answers
+          });
+        } catch (error) {
+          // Show what is current now, but keep the letter as typed.
+          await reload(letter.value).catch(loadApply);
+          throw error;
+        }
+        say(byId('attemptsStatus'), 'Approved. ' + jobName(attempt) + ' is waiting to be sent.', 'success');
+        await loadApply();
+      });
+    });
+    var actions = make('div', 'ud-row-actions');
+    actions.append(approve, button('Skip', 'Skip ' + jobName(attempt), function (event) {
+      if (!window.confirm('Skip ' + jobName(attempt) + '? Auto-Apply will never send this one.')) return;
+      during(event.currentTarget, status, '', async function () { await call(path + '/skip', 'POST'); await loadApply(); });
+    }, 'danger'));
+    body.appendChild(actions);
+    return body;
+  }
+  function reviewRow(attempt) {
+    var row = make('article', 'ud-row');
+    var main = heading(attempt);
+    if (REASONS[attempt.reason_code]) main.appendChild(make('p', '', REASONS[attempt.reason_code]));
+    var badge = make('span', 'ud-badge', LABELS.awaiting_review);
+    badge.dataset.outcome = 'unknown';
+    var status = make('p', 'ud-status ud-row-wide');
+    status.setAttribute('role', 'status');
+    var panel = make('div', 'ud-row-wide ud-questions ud-facts');
+    panel.hidden = true;
+    async function load(letterText) {
+      var data = (await call('/auto-apply/attempts/' + encodeURIComponent(attempt.id) + '/review')).data;
+      panel.replaceChildren(reviewBody(attempt, data, letterText, status, load));
+    }
+    var actions = make('div', 'ud-row-actions');
+    actions.append(badge, toggle('Review', 'Review ' + jobName(attempt), panel, status, load));
+    row.append(main, actions, panel, status);
+    return row;
+  }
+  /** A button that opens `panel`, filling it the first time. */
+  function toggle(text, label, panel, status, load) {
+    var control = button(text, label, function () {
+      if (panel.children.length) {
+        panel.hidden = !panel.hidden;
+        control.setAttribute('aria-expanded', String(!panel.hidden));
+        return;
+      }
+      during(control, status, '', async function () {
+        await load();
+        panel.hidden = false;
+        control.setAttribute('aria-expanded', 'true');
+      });
+    });
+    control.setAttribute('aria-expanded', 'false');
+    return control;
+  }
+  /** Adds and removes single cards, so a letter being edited is never rebuilt. */
+  function renderReviews(attempts) {
+    var container = byId('reviewList');
+    var wanted = {};
+    // Not updated_at: it changes while the letter is being written.
+    attempts.forEach(function (attempt) { wanted[attempt.id + ':' + attempt.reason_code] = attempt; });
+    Array.from(container.children).forEach(function (row) {
+      if (wanted[row.reviewKey]) delete wanted[row.reviewKey];
+      else row.remove();
+    });
+    Object.keys(wanted).forEach(function (key) {
+      var row = reviewRow(wanted[key]);
+      row.reviewKey = key;
+      container.appendChild(row);
+    });
+  }
   function attemptRow(attempt) {
     var status = byId('attemptsStatus');
     var row = make('article', 'ud-row');
@@ -349,7 +486,7 @@
       }, tone));
     }
     var hasQuestions = attempt.status === 'needs_user' && attempt.questions.length > 0;
-    if (['needs_user', 'failed', 'cancelled'].indexOf(attempt.status) !== -1 && !hasQuestions && attempt.reason_code !== 'manual_site') {
+    if (['needs_user', 'failed', 'cancelled'].indexOf(attempt.status) !== -1 && !hasQuestions && ['manual_site', 'skipped'].indexOf(attempt.reason_code) === -1) {
       act('Try again', 'Try again:', function () { return call(path + '/retry', 'POST', {answers: {}}); });
     }
     if (['needs_user', 'failed', 'unconfirmed'].indexOf(attempt.status) !== -1) {
@@ -364,21 +501,36 @@
     }
     row.appendChild(actions);
     if (hasQuestions) row.appendChild(questionForm(attempt, status));
+    if (attempt.has_sent_record) {
+      var record = make('div', 'ud-row-wide ud-facts');
+      record.hidden = true;
+      actions.appendChild(toggle('What was sent', 'What was sent to ' + jobName(attempt), record, status, async function () {
+        var sent = (await call(path + '/sent')).data;
+        record.append(
+          facts('Submit clicked', {Time: new Date(sent.sent_at).toLocaleString(), CV: sent.cv_name}, ''),
+          facts('Your details', sent.applicant, 'None.'), facts('Answers', sent.answers, 'None.'),
+          facts('Cover letter', {Text: sent.cover_letter}, 'No cover letter was sent.'));
+      }));
+      row.appendChild(record);
+    }
     return row;
   }
-  function renderAttempts(attempts) {
+  function renderAttempts(all) {
+    var reviews = all.filter(function (item) { return item.status === 'awaiting_review'; });
+    var attempts = all.filter(function (item) { return item.status !== 'awaiting_review'; });
     var waiting = attempts.filter(function (item) { return item.status === 'needs_user'; });
-    byId('applyNavCount').hidden = !waiting.length;
-    byId('applyNavCount').textContent = String(waiting.length);
+    byId('applyNavCount').hidden = !(waiting.length + reviews.length);
+    byId('applyNavCount').textContent = String(waiting.length + reviews.length);
+    renderReviews(reviews);
     // Rebuilding on every poll would erase an answer being typed.
-    var key = JSON.stringify(attempts);
+    var key = JSON.stringify([attempts, !all.length]);
     if (key === attemptsKey) return;
     attemptsKey = key;
     var others = attempts.filter(function (item) { return item.status !== 'needs_user'; });
     var container = byId('attemptsList');
     container.replaceChildren();
     waiting.concat(others).forEach(function (attempt) { container.appendChild(attemptRow(attempt)); });
-    if (!attempts.length) container.appendChild(make('p', 'ud-empty', 'No applications yet. Matching jobs appear here once Auto-Apply is on.'));
+    if (!all.length) container.appendChild(make('p', 'ud-empty', 'No applications yet. Matching jobs appear here once Auto-Apply is on.'));
   }
   async function loadApply() {
     if (pollTimer !== null) window.clearTimeout(pollTimer);
@@ -417,6 +569,7 @@
       auto_apply_enabled: form.auto_apply_enabled.checked,
       daily_scrape_enabled: form.daily_scrape_enabled.checked,
       include_unknown: form.include_unknown.checked,
+      review_before_send: form.review_before_send.checked,
       daily_limit: Number(form.daily_limit.value),
       min_fit_score: Number(form.min_fit_score.value),
       applicant: applicant,
@@ -437,8 +590,8 @@
     say(byId('answersStatus'), 'Answers saved.', 'success');
   });
   onSubmit(byId('queueForm'), byId('attemptsStatus'), 'Adding to the queue…', async function () {
-    await call('/auto-apply/jobs/' + encodeURIComponent(byId('queueJob').value), 'POST');
-    say(byId('attemptsStatus'), 'Added to the queue.', 'success');
+    var added = await call('/auto-apply/jobs/' + encodeURIComponent(byId('queueJob').value), 'POST');
+    say(byId('attemptsStatus'), added.data.status === 'awaiting_review' ? 'Added. Review it below before it is sent.' : 'Added to the queue.', 'success');
     await loadApply();
   });
 

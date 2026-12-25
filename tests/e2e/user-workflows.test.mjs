@@ -118,6 +118,120 @@ test('only supported sites can be queued, while any saved job can be tracked', a
   page.close();
 });
 
+const REVIEW = {
+  id: 'a1', job_id: 'j1', title: JOB.title, company: 'Acme', url: JOB.url, status: 'awaiting_review', reason_code: null,
+  questions: [], updated_at: '2026-12-25T10:00:00Z',
+};
+const REVIEW_DATA = {
+  ...REVIEW, eligibility: 'pass', eligibility_reasons: ['Remote from India'], fit_score: 90, fit_reasons: ['Uses <i>Python</i>'],
+  cv: { id: 'cv1', filename: 'asha.pdf' }, applicant: { first_name: 'Asha', website: '' }, answers: { 'notice period': '30 days' },
+  cover_letter: 'Dear Acme', letter: { state: 'ready', warnings: [] },
+};
+const named = (page, id, text) => [...page.$(id).querySelectorAll('button')].find((node) => node.textContent === text);
+async function openReview(changes = {}) {
+  const page = boot({
+    '/auto-apply': apply({ auto_apply_enabled: true, review_before_send: true, attempts: [REVIEW] }),
+    '/auto-apply/attempts/a1/review': { ...REVIEW_DATA, ...changes },
+  });
+  (await waitFor(() => named(page, 'reviewList', 'Review'))).click();
+  await waitFor(() => named(page, 'reviewList', 'Approve and send'));
+  return page;
+}
+
+test('asking before sending is off by default and saved with the settings', async () => {
+  const page = boot();
+  const form = page.$('applyForm');
+  await waitFor(() => form.elements.daily_limit.value === '5');
+  assert.equal(form.elements.review_before_send.checked, false);
+  form.elements.review_before_send.click();
+  submit(page, form);
+  await waitFor(() => writes(page).length === 1);
+  assert.equal(writes(page)[0].body.review_before_send, true);
+  page.close();
+});
+
+test('a review shows what will be sent and approves exactly that, with the edited letter', async () => {
+  const page = await openReview();
+  assert.equal(page.$('applyNavCount').textContent, '1');
+  const card = page.$('reviewList');
+  for (const text of ['asha.pdf', 'Asha', 'notice period', '30 days', 'Remote from India', 'Uses <i>Python</i>', '90']) {
+    assert.ok(card.textContent.includes(text), text);
+  }
+  assert.equal(card.querySelector('i, b'), null, 'server text is never parsed as HTML');
+  assert.equal(writes(page).length, 0, 'looking sends nothing');
+  card.querySelector('textarea').value = 'My own words';
+  named(page, 'reviewList', 'Approve and send').click();
+  await waitFor(() => writes(page).length === 1);
+  assert.equal(writes(page)[0].path, '/auto-apply/attempts/a1/approve');
+  assert.equal(writes(page)[0].headers['X-CSRF-Token'], 'token');
+  assert.deepEqual(writes(page)[0].body, {
+    cv_id: 'cv1', cover_letter: 'My own words', applicant: REVIEW_DATA.applicant, answers: REVIEW_DATA.answers,
+  });
+  page.close();
+});
+
+test('a letter being edited survives a refresh of the list', async () => {
+  const page = await openReview();
+  const letter = page.$('reviewList').querySelector('textarea');
+  letter.value = 'Half written';
+  page.data['/auto-apply'] = apply({ auto_apply_enabled: true, attempts: [REVIEW, { ...REVIEW, id: 'a2', title: 'Second' }] });
+  page.window.document.dispatchEvent(new page.window.CustomEvent('user-view', { detail: 'auto-apply' }));
+  await waitFor(() => page.$('reviewList').children.length === 2);
+  assert.equal(page.$('reviewList').querySelector('textarea'), letter);
+  assert.equal(letter.value, 'Half written');
+  page.close();
+});
+
+test('a missing letter is explained, and warnings come before approval', async () => {
+  const page = await openReview({ cover_letter: '', letter: { state: 'preparing', warnings: [] } });
+  assert.match(page.$('reviewList').textContent, /not written yet/);
+  page.data['/auto-apply/attempts/a1/review'] = { ...REVIEW_DATA, letter: { state: 'ready', warnings: ['Not in your CV: <b>Rust</b>'] } };
+  named(page, 'reviewList', 'Check again').click();
+  await waitFor(() => page.$('reviewList').querySelector('textarea').value === 'Dear Acme');
+  const warning = [...page.$('reviewList').querySelectorAll('li')].find((node) => node.textContent === 'Not in your CV: <b>Rust</b>');
+  assert.ok(warning);
+  assert.ok(warning.compareDocumentPosition(named(page, 'reviewList', 'Approve and send')) & 4, 'shown above the button');
+  page.close();
+});
+
+test('skipping asks first and is sent as skip', async () => {
+  const page = await openReview();
+  page.window.confirm = () => false;
+  named(page, 'reviewList', 'Skip').click();
+  assert.equal(writes(page).length, 0);
+  page.window.confirm = () => true;
+  named(page, 'reviewList', 'Skip').click();
+  await waitFor(() => writes(page).length === 1);
+  assert.equal(writes(page)[0].path, '/auto-apply/attempts/a1/skip');
+  page.close();
+});
+
+test('an application cannot be approved without a CV', async () => {
+  const page = await openReview({ cv: null });
+  assert.equal(named(page, 'reviewList', 'Approve and send').disabled, true);
+  assert.match(page.$('reviewList').textContent, /No active CV/);
+  page.close();
+});
+
+test('a sent application shows what was sent, and a skipped one cannot be retried', async () => {
+  const sent = { ...REVIEW, status: 'submitted', has_sent_record: true };
+  const skipped = { ...REVIEW, id: 'a2', status: 'cancelled', reason_code: 'skipped' };
+  const page = boot({
+    '/auto-apply': apply({ attempts: [sent, skipped] }),
+    '/auto-apply/attempts/a1/sent': {
+      cv_name: 'asha.pdf', cover_letter: '', applicant: { 'Email*': 'a@example.test' }, answers: { 'Notice?': '30 days' },
+      sent_at: '2026-12-25T10:00:00Z',
+    },
+  });
+  (await waitFor(() => named(page, 'attemptsList', 'What was sent'))).click();
+  await waitFor(() => page.$('attemptsList').textContent.includes('asha.pdf'));
+  for (const text of ['Email*', 'a@example.test', 'Notice?', '30 days', 'No cover letter']) {
+    assert.ok(page.$('attemptsList').textContent.includes(text), text);
+  }
+  assert.equal(named(page, 'attemptsList', 'Try again'), undefined);
+  page.close();
+});
+
 test('server pause is stated plainly', async () => {
   const page = boot({ '/auto-apply': apply({ auto_apply_enabled: true, server_enabled: false }) });
   await waitFor(() => /Nothing will be sent/.test(page.$('applyState').textContent));

@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from api.routers.user_auto_apply import server_enabled
 from api.user_product import cv_files
-from api.user_product.apply_service import automation, queue_matches, run_next_attempt
+from api.user_product.apply_service import automation, prepare_review, queue_matches, run_next_attempt
 from api.user_product.database import UserDatabase
 from api.user_product.email_outbox import deliver_lifecycle_email_outbox
 from api.user_product.models import Workspace, WorkspaceScrapeRun, utc_now
@@ -83,6 +83,7 @@ async def run_once(database: UserDatabase, *, sender=None, custody=None,
         outcome = await run_next_attempt(database, custody, workspace_id, **submit)
         if outcome:
             print(f"[user-worker] application attempt: {outcome}", flush=True)
+        await prepare_review(database, custody, workspace_id)
 
     async def scrape(workspace_id: str) -> None:
         await _daily_scrape(
