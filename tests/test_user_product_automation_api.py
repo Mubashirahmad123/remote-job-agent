@@ -553,6 +553,14 @@ def test_auto_apply_checks_a_stored_letter_too(world, monkeypatch):
     assert _attempts(world)[0]["letter_code"] == "letter_unsupported"
 
 
+def test_auto_apply_never_sends_a_letter_it_could_not_check(world, monkeypatch):
+    _, match_id = world.add_job()
+    world.enable()
+    _save_letter(world, match_id, (GOOD_LETTER + "\n") * (21_000 // len(GOOD_LETTER)))
+    assert _send_with(world, monkeypatch, GOOD_LETTER) == ("", 0)
+    assert _attempts(world)[0]["letter_code"] == "letter_unsupported"
+
+
 def test_auto_apply_sends_a_supported_letter(world, monkeypatch):
     world.add_job()
     world.enable()

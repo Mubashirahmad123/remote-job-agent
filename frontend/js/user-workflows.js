@@ -24,7 +24,7 @@
     unsafe_url: 'This link is not safe to open.'
   };
   var LETTERS = {
-    letter_unsupported: 'The AI cover letter was not used because it states something your CV does not show. See the draft in CV & Resume Studio.',
+    letter_unsupported: 'The AI cover letter was not used because it states something your CV does not show, or it could not be checked. See the draft in CV & Resume Studio.',
     letter_key: 'No AI cover letter was written because your AI key is missing, was rejected or needs credit. Check it in Settings.',
     letter_quota: 'No AI cover letter was written because your AI provider quota is used up.',
     letter_failed: 'No AI cover letter was written because your AI provider did not return a usable one.'
@@ -211,7 +211,7 @@
       details.appendChild(make('summary', 'ud-match-title', draft.title));
       var content = make('div', 'ud-draft');
       if (draft.match_id && !draft.warnings) {
-        content.appendChild(make('p', 'ud-status', 'This draft was not checked against a CV. Choose an active CV first.'));
+        content.appendChild(make('p', 'ud-status', 'This draft was not checked against your CV, so read it carefully. A check needs an active CV and a draft of normal length.'));
       } else if (draft.warnings && draft.warnings.length) {
         content.appendChild(make('p', 'ud-status', 'Check these before you use this draft:'));
         var checks = make('ul');

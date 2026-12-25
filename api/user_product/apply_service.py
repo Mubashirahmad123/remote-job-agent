@@ -407,7 +407,7 @@ async def _write_cover_letter(database, custody, workspace_id, work) -> tuple[st
     warnings, = await check_off_loop(
         [(letter, work["job"], "cover_letter")], work["cv_text"], work["profile"]
     )
-    if warnings:
+    if warnings is None or warnings:  # one that could not be checked is not sent either
         return "", "letter_unsupported"
     return letter, None
 

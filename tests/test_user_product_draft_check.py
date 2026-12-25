@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from api.user_product import draft_check
 from api.user_product.draft_check import unsupported_claims
 
 CV = """Asha Rao
@@ -250,6 +251,20 @@ def test_a_very_long_draft_is_checked_quickly():
         check(text)
         check("I use Go.", cv=text)
     assert time.monotonic() - started < 60
+
+
+def test_one_request_cannot_hold_the_pool_for_long(monkeypatch):
+    """One user's drafts must not keep everyone else's waiting."""
+    clock = iter(range(0, 1000, 2))  # each look at the clock is two seconds later
+    monkeypatch.setattr(draft_check, "monotonic", lambda: next(clock))
+    draft = ("I use Rust.", {}, "cover_letter")
+    found = draft_check._check_all([None, draft] + [draft] * 98, "I use Go.", {})
+    checked = [item for item in found if item is not None]
+    assert found[0] is None and found[1] and len(found) == 100
+    assert 1 <= len(checked) < 5 and found[-1] is None
+
+    long = ("I use Rust. " * 3000, {}, "cover_letter")
+    assert draft_check._check_all([long, draft], "I use Go.", {})[0] is None
 
 
 def test_the_confirmed_profile_supports_skills_and_experience():

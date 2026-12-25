@@ -16,12 +16,16 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import cached_property
 from math import isclose
+from time import monotonic
 from typing import Any, NamedTuple
 
 _QUOTE_CHARS = 160
 _MAX_ITEMS = 20
 _MAX_NAME = 80
 # Checking is slow CPU work. Two at a time leave room for everyone's other requests.
+# So one user's drafts cannot keep everyone else's waiting. A normal letter has 3,000.
+_MAX_CHARS = 20_000
+_MAX_SECONDS = 5
 _workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="user-draft-check")
 # One character to one character, so positions stay valid.
 _PLAIN = str.maketrans({
@@ -646,9 +650,11 @@ Draft = tuple[str, dict[str, Any], str]  # content, job, kind
 
 
 def _check_all(drafts: list[Draft | None], cv_text: str, profile: dict[str, Any]) -> list[list[dict[str, str]] | None]:
+    ends = monotonic() + _MAX_SECONDS
     cv = Facts(cv_text)
     return [
-        unsupported_claims(draft[0], cv, job=draft[1], profile=profile, kind=draft[2]) if draft else None
+        unsupported_claims(draft[0], cv, job=draft[1], profile=profile, kind=draft[2])
+        if draft and len(draft[0]) <= _MAX_CHARS and monotonic() < ends else None
         for draft in drafts
     ]
 
@@ -658,7 +664,8 @@ async def check_off_loop(
 ) -> list[list[dict[str, str]] | None]:
     """Check each draft in the small pool, so a burst of requests waits its turn.
 
-    Call this with no database transaction open. ``None`` stays ``None``.
+    Call this with no database transaction open. ``None`` means not checked: it was
+    passed in, the draft is too long, or the time for one request is used up.
     """
     if not any(drafts):
         return [None] * len(drafts)
